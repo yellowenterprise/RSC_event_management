@@ -8,13 +8,11 @@ import {
   deleteDoc,
   addDoc,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { signInAnonymously, onAuthStateChanged, signOut } from 'firebase/auth';
+import { db, auth } from './firebase';
 import {
   Calendar,
   CheckCircle2,
-  XCircle,
-  Clock,
-  Users,
   ShieldCheck,
   PoundSterling,
   Plus,
@@ -23,18 +21,24 @@ import {
   Save,
   X,
   Menu,
-  ChevronRight,
   AlertTriangle,
-  FileText,
   Compass,
-  Anchor,
   Award,
   Send,
   Database,
   Building2,
   LifeBuoy,
   Flag,
+  Lock,
+  LogOut,
+  UserX,
+  Utensils,
+  Tent,
+  Users,
 } from 'lucide-react';
+
+// Shared Committee Access PIN
+const CLUB_ACCESS_PIN = 'RSC2027';
 
 // --- BRAND EMBLEM: RUTLAND SAILING CLUB BURGEE ---
 function RscFlagEmblem({ className = 'w-11 h-11' }) {
@@ -57,17 +61,14 @@ function RscFlagEmblem({ className = 'w-11 h-11' }) {
       className={`${className} shrink-0 drop-shadow`}
       aria-label="Rutland Sailing Club Burgee"
     >
-      {/* Flagpole */}
       <line x1="12" y1="8" x2="22" y2="94" stroke="#E2E8F0" strokeWidth="4" strokeLinecap="round" />
       <circle cx="12" cy="8" r="3.5" fill="#FACC15" />
-      {/* Yellow Burgee Pennant */}
       <path
         d="M16 14 Q52 4 112 36 Q68 56 21 76 Z"
         fill="#FACC15"
         stroke="#1E293B"
         strokeWidth="2"
       />
-      {/* Green Horseshoe */}
       <path
         d="M42 46 C38 34, 44 20, 56 20 C68 20, 74 34, 70 46"
         fill="none"
@@ -75,10 +76,8 @@ function RscFlagEmblem({ className = 'w-11 h-11' }) {
         strokeWidth="5.5"
         strokeLinecap="round"
       />
-      {/* Green Sailboat Inside Horseshoe */}
       <path d="M55 25 L55 43 L45 43 Z" fill="#15803D" />
       <path d="M57 27 L64 43 L57 43 Z" fill="#166534" />
-      {/* RSC Text */}
       <text
         x="56"
         y="57"
@@ -95,19 +94,35 @@ function RscFlagEmblem({ className = 'w-11 h-11' }) {
   );
 }
 
-// --- INITIAL SEED DATA (AUTO-POPULATES FIRESTORE ON FIRST LAUNCH) ---
+// --- INITIAL SEED DATA WITH FULL WEBSITE FORM PARAMETERS ---
 const SEED_EVENTS = [
   {
     id: 'evt-2027-ilca-nats',
     title: 'ILCA UK National Championships 2027',
     classAssoc: 'UK Laser Association (ILCA)',
+    organiserName: 'Gareth Pritchard',
+    organiserPosition: 'Fixtures & Championship Secretary',
+    contactEmail: 'events@ilca.org.uk',
     sourceChannel: 'RSC Website',
     memberCoordinator: 'Sarah Jenkins',
-    contactEmail: 'events@ilca.org.uk',
     proposedDates: '14–18 Aug 2027',
     expectedBoats: 185,
-    status: 'Sailing Committee Review', // Initial Review | Provisional - Functional Review | Open Team Approved | Sailing Committee Review | Confirmed | Rejected
+    status: 'Sailing Committee Review',
     calendarState: 'Provisional dates reserved in event calendar',
+    gdprPurged: false,
+    formDetails: {
+      eveningDining: 'Yes - would like to explore a sit down dinner',
+      raceFormat: 'Fleet',
+      bringRaceOfficer: 'Yes',
+      bringRibs: 'Yes',
+      volunteerHelpers: '5+',
+      willingToShare: 'No',
+      handleEntriesRegistration: 'Yes',
+      needClubResults: 'Yes',
+      entryRestrictions: 'Yes',
+      waiveRestrictionsForRsc: 'Yes',
+      accommodationInterest: 'Yes',
+    },
     reviews: {
       initialOpenTeam: 'approved',
       raceOrganisation: 'approved',
@@ -125,21 +140,35 @@ const SEED_EVENTS = [
       adminOverheads: 950,
       targetSurplus: 12000,
     },
-    leadRO: 'David Thorne',
-    leadCoxswain: 'Mark Henderson',
     notes: 'Requires full East & West slipway marshalling; 6 RIBs allocated.',
   },
   {
     id: 'evt-2027-rs-aero',
     title: 'RS Aero Inland Championships 2027',
     classAssoc: 'RS Aero UK Class Association',
+    organiserName: 'Hannah Cole',
+    organiserPosition: 'UK Class Secretary',
+    contactEmail: 'sec@rsaerosailing.org',
     sourceChannel: 'Committee Member',
     memberCoordinator: 'Tom Bradshaw',
-    contactEmail: 'sec@rsaerosailing.org',
     proposedDates: '22–23 May 2027',
     expectedBoats: 95,
     status: 'Provisional - Functional Review',
     calendarState: 'Provisional dates reserved in event calendar',
+    gdprPurged: false,
+    formDetails: {
+      eveningDining: 'Yes - some may choose to eat there but no formal meal required',
+      raceFormat: 'Fleet',
+      bringRaceOfficer: 'No',
+      bringRibs: 'Maybe',
+      volunteerHelpers: '1-5',
+      willingToShare: 'Yes',
+      handleEntriesRegistration: 'Yes',
+      needClubResults: 'Yes',
+      entryRestrictions: 'No',
+      waiveRestrictionsForRsc: 'Yes',
+      accommodationInterest: 'Yes',
+    },
     reviews: {
       initialOpenTeam: 'approved',
       raceOrganisation: 'approved',
@@ -157,21 +186,35 @@ const SEED_EVENTS = [
       adminOverheads: 350,
       targetSurplus: 4500,
     },
-    leadRO: 'Claire Vance',
-    leadCoxswain: 'TBC',
     notes: 'Awaiting Facilities check on campervan pitches & Coxswain RIB cover.',
   },
   {
     id: 'evt-2027-fireball',
     title: 'Fireball Open & Midlands Bowl',
     classAssoc: 'UK Fireball Association',
+    organiserName: 'Simon Aldridge',
+    organiserPosition: 'Midlands Area Rep',
+    contactEmail: 'fixtures@fireballsailing.org.uk',
     sourceChannel: 'RSC Website',
     memberCoordinator: 'Richard Lindley',
-    contactEmail: 'fixtures@fireballsailing.org.uk',
     proposedDates: '10–11 Apr 2027',
     expectedBoats: 48,
     status: 'Initial Review',
     calendarState: 'Unreserved (Awaiting Open Team Qualification)',
+    gdprPurged: false,
+    formDetails: {
+      eveningDining: 'Unsure at this time',
+      raceFormat: 'Fleet',
+      bringRaceOfficer: 'No',
+      bringRibs: 'No',
+      volunteerHelpers: '1-5',
+      willingToShare: 'Yes',
+      handleEntriesRegistration: 'No',
+      needClubResults: 'Yes',
+      entryRestrictions: 'No',
+      waiveRestrictionsForRsc: 'Yes',
+      accommodationInterest: 'Other: Several motorhomes',
+    },
     reviews: {
       initialOpenTeam: 'pending',
       raceOrganisation: 'pending',
@@ -189,8 +232,6 @@ const SEED_EVENTS = [
       adminOverheads: 200,
       targetSurplus: 2200,
     },
-    leadRO: 'TBC',
-    leadCoxswain: 'TBC',
     notes: 'Submitted via RSC website form; checking clash with Club Spring Series.',
   },
 ];
@@ -203,7 +244,7 @@ const SEED_VOLUNTEERS = [
     qualification: 'RYA National Race Officer (NRO)',
     availability: 'High — Available for 4+ Major Opens',
     phone: '07700 900112',
-    active: true,
+    gdprConsent: true,
   },
   {
     id: 'vol-2',
@@ -212,7 +253,7 @@ const SEED_VOLUNTEERS = [
     qualification: 'RYA Regional Race Officer (RRO)',
     availability: 'Medium — Weekends May–Sept',
     phone: '07700 900248',
-    active: true,
+    gdprConsent: true,
   },
   {
     id: 'vol-3',
@@ -221,7 +262,7 @@ const SEED_VOLUNTEERS = [
     qualification: 'RYA Safety Boat & Advanced Powerboat',
     availability: 'High — Lead DW Coxswain',
     phone: '07700 900391',
-    active: true,
+    gdprConsent: true,
   },
   {
     id: 'vol-4',
@@ -230,7 +271,7 @@ const SEED_VOLUNTEERS = [
     qualification: 'Club RO + RYA Powerboat Level 2 / Safety Boat',
     availability: 'Medium — Available on request',
     phone: '07700 900514',
-    active: true,
+    gdprConsent: true,
   },
 ];
 
@@ -244,15 +285,22 @@ const STATUS_BADGES = {
 };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('pipeline'); // pipeline | committee | finance | pool | request
+  // Auth & GDPR PIN Gate State
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
+
+  // App State
+  const [activeTab, setActiveTab] = useState('pipeline');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [events, setEvents] = useState([]);
   const [volunteers, setVolunteers] = useState([]);
-  const [dbStatus, setDbStatus] = useState('connecting'); // connecting | live | error
+  const [dbStatus, setDbStatus] = useState('connecting');
   const [dbError, setDbError] = useState('');
   const [selectedEventId, setSelectedEventId] = useState(null);
 
-  // Volunteer Pool Edit / Add State
+  // Volunteer Pool State
   const [editingVolId, setEditingVolId] = useState(null);
   const [volForm, setVolForm] = useState({
     name: '',
@@ -260,26 +308,52 @@ export default function App() {
     qualification: '',
     availability: '',
     phone: '',
-    active: true,
+    gdprConsent: true,
   });
   const [showAddVol, setShowAddVol] = useState(false);
 
-  // New Event Request Form State (RSC Website / Committee Member Intake)
+  // Exact RSC Website Open Event Request Form State (All 18 Form Questions)
   const [requestForm, setRequestForm] = useState({
-    title: '',
-    classAssoc: '',
-    sourceChannel: 'RSC Website',
-    memberCoordinator: '',
+    organiserName: '',
     contactEmail: '',
+    classAssoc: '',
+    organiserPosition: '',
+    title: '',
     proposedDates: '',
     expectedBoats: 60,
     entryFeePerBoat: 70,
+    sourceChannel: 'RSC Website',
+    eveningDining: 'Yes - some may choose to eat there but no formal meal required',
+    raceFormat: 'Fleet',
+    bringRaceOfficer: 'No',
+    bringRibs: 'No',
+    volunteerHelpers: '1-5',
+    willingToShare: 'Yes',
+    handleEntriesRegistration: 'Yes',
+    needClubResults: 'Yes',
+    entryRestrictions: 'No',
+    waiveRestrictionsForRsc: 'Yes',
+    accommodationChoice: 'Yes',
+    accommodationOther: '',
+    memberCoordinator: '',
     notes: '',
+    gdprAccepted: false,
   });
   const [requestSubmitted, setRequestSubmitted] = useState(false);
 
+  // --- MONITOR FIREBASE AUTH STATE ---
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthLoading(false);
+    });
+    return () => unsubAuth();
+  }, []);
+
   // --- REAL-TIME CLOUD FIRESTORE LISTENERS ---
   useEffect(() => {
+    if (!user) return;
+
     const eventsRef = collection(db, 'rsc_open_events');
     const volsRef = collection(db, 'rsc_volunteer_pool');
 
@@ -287,8 +361,8 @@ export default function App() {
       eventsRef,
       async (snapshot) => {
         setDbStatus('live');
+        setDbError('');
         if (snapshot.empty) {
-          // Seed initial 2027 events on first ever connection
           for (const evt of SEED_EVENTS) {
             await setDoc(doc(db, 'rsc_open_events', evt.id), evt);
           }
@@ -327,9 +401,33 @@ export default function App() {
       unsubEvents();
       unsubVols();
     };
-  }, []);
+  }, [user]);
 
-  // --- WORKFLOW GATE UPDATER (MIRRORS RSC OPEN EVENT PROCESS.PPTX) ---
+  // --- PIN LOGIN HANDLER ---
+  const handlePinUnlock = async (e) => {
+    e.preventDefault();
+    setPinError('');
+    if (pinInput.trim().toUpperCase() !== CLUB_ACCESS_PIN.toUpperCase()) {
+      setPinError('Incorrect Committee Access PIN. Please check with the Open Team.');
+      return;
+    }
+    try {
+      await signInAnonymously(auth);
+      setPinInput('');
+    } catch (err) {
+      setPinError(
+        'Firebase Anonymous Auth is not enabled yet. Enable Authentication -> Sign-in method -> Anonymous in Firebase Console.'
+      );
+    }
+  };
+
+  const handleLockPortal = async () => {
+    await signOut(auth);
+    setEvents([]);
+    setVolunteers([]);
+  };
+
+  // --- WORKFLOW GATE UPDATER ---
   const handleGateUpdate = async (eventObj, gateKey, decision) => {
     const updatedReviews = {
       ...eventObj.reviews,
@@ -339,7 +437,6 @@ export default function App() {
     let nextStatus = eventObj.status;
     let nextCalendarState = eventObj.calendarState;
 
-    // Gate 1: Initial Review by Open Team ("Does event qualify?")
     if (gateKey === 'initialOpenTeam') {
       if (decision === 'rejected') {
         nextStatus = 'Rejected';
@@ -350,7 +447,6 @@ export default function App() {
       }
     }
 
-    // Gate 2: Parallel Reviews (Race Organisation, Facilities, Coxswains)
     if (['raceOrganisation', 'facilities', 'coxswains'].includes(gateKey)) {
       if (decision === 'rejected') {
         nextStatus = 'Rejected';
@@ -366,7 +462,6 @@ export default function App() {
       }
     }
 
-    // Gate 3: Approval by Open Team -> Escalates to Full Sailing Committee
     if (gateKey === 'openTeamFinal') {
       if (decision === 'approved') {
         nextStatus = 'Sailing Committee Review';
@@ -377,7 +472,6 @@ export default function App() {
       }
     }
 
-    // Gate 4: Full Sailing Committee Final Ratification
     if (gateKey === 'sailingCommittee') {
       if (decision === 'approved') {
         nextStatus = 'Confirmed';
@@ -395,13 +489,22 @@ export default function App() {
     });
   };
 
+  // --- UK GDPR DATA MINIMISATION / PURGE HANDLER ---
+  const handleGdprPurgeContact = async (eventId) => {
+    await updateDoc(doc(db, 'rsc_open_events', eventId), {
+      organiserName: '[REDACTED — UK GDPR]',
+      contactEmail: '[REDACTED — UK GDPR Retention Purge]',
+      gdprPurged: true,
+    });
+  };
+
   // --- VOLUNTEER POOL CRUD HANDLERS ---
   const handleSaveNewVolunteer = async (e) => {
     e.preventDefault();
     if (!volForm.name.trim()) return;
     await addDoc(collection(db, 'rsc_volunteer_pool'), {
       ...volForm,
-      active: true,
+      gdprConsent: true,
     });
     setVolForm({
       name: '',
@@ -409,7 +512,7 @@ export default function App() {
       qualification: '',
       availability: '',
       phone: '',
-      active: true,
+      gdprConsent: true,
     });
     setShowAddVol(false);
   };
@@ -422,7 +525,7 @@ export default function App() {
       qualification: vol.qualification,
       availability: vol.availability,
       phone: vol.phone || '',
-      active: vol.active !== false,
+      gdprConsent: vol.gdprConsent !== false,
     });
   };
 
@@ -435,21 +538,49 @@ export default function App() {
     await deleteDoc(doc(db, 'rsc_volunteer_pool', id));
   };
 
-  // --- NEW EVENT REQUEST SUBMISSION ---
+  // --- NEW EVENT REQUEST SUBMISSION (ALL 18 WEBSITE FORM FIELDS) ---
   const handleCreateEventRequest = async (e) => {
     e.preventDefault();
-    if (!requestForm.title.trim() || !requestForm.memberCoordinator.trim()) return;
+    if (
+      !requestForm.title.trim() ||
+      !requestForm.organiserName.trim() ||
+      !requestForm.memberCoordinator.trim() ||
+      !requestForm.gdprAccepted
+    ) {
+      return;
+    }
+
+    const accommodationFinal =
+      requestForm.accommodationChoice === 'Other' && requestForm.accommodationOther.trim()
+        ? `Other: ${requestForm.accommodationOther.trim()}`
+        : requestForm.accommodationChoice;
 
     const newEvent = {
       title: requestForm.title.trim(),
-      classAssoc: requestForm.classAssoc.trim() || 'TBC Class Association',
+      classAssoc: requestForm.classAssoc.trim(),
+      organiserName: requestForm.organiserName.trim(),
+      organiserPosition: requestForm.organiserPosition.trim(),
+      contactEmail: requestForm.contactEmail.trim(),
       sourceChannel: requestForm.sourceChannel,
       memberCoordinator: requestForm.memberCoordinator.trim(),
-      contactEmail: requestForm.contactEmail.trim(),
-      proposedDates: requestForm.proposedDates.trim() || 'TBC 2027',
+      proposedDates: requestForm.proposedDates.trim(),
       expectedBoats: Number(requestForm.expectedBoats) || 50,
       status: 'Initial Review',
       calendarState: 'Unreserved (Awaiting Open Team Qualification)',
+      gdprPurged: false,
+      formDetails: {
+        eveningDining: requestForm.eveningDining,
+        raceFormat: requestForm.raceFormat,
+        bringRaceOfficer: requestForm.bringRaceOfficer,
+        bringRibs: requestForm.bringRibs,
+        volunteerHelpers: requestForm.volunteerHelpers,
+        willingToShare: requestForm.willingToShare,
+        handleEntriesRegistration: requestForm.handleEntriesRegistration,
+        needClubResults: requestForm.needClubResults,
+        entryRestrictions: requestForm.entryRestrictions,
+        waiveRestrictionsForRsc: requestForm.waiveRestrictionsForRsc,
+        accommodationInterest: accommodationFinal,
+      },
       reviews: {
         initialOpenTeam: 'pending',
         raceOrganisation: 'pending',
@@ -462,13 +593,11 @@ export default function App() {
         entryFeePerBoat: Number(requestForm.entryFeePerBoat) || 65,
         barCateringNet: Math.round((Number(requestForm.expectedBoats) || 50) * 18),
         sponsorIncome: 0,
-        safetyFuelCost: 450,
-        raceMgmtCost: 300,
+        safetyFuelCost: requestForm.bringRibs === 'Yes' ? 300 : 500,
+        raceMgmtCost: requestForm.bringRaceOfficer === 'Yes' ? 200 : 350,
         adminOverheads: 250,
         targetSurplus: 3000,
       },
-      leadRO: 'TBC',
-      leadCoxswain: 'TBC',
       notes: requestForm.notes.trim(),
     };
 
@@ -476,15 +605,30 @@ export default function App() {
     setSelectedEventId(docRef.id);
     setRequestSubmitted(true);
     setRequestForm({
-      title: '',
-      classAssoc: '',
-      sourceChannel: 'RSC Website',
-      memberCoordinator: '',
+      organiserName: '',
       contactEmail: '',
+      classAssoc: '',
+      organiserPosition: '',
+      title: '',
       proposedDates: '',
       expectedBoats: 60,
       entryFeePerBoat: 70,
+      sourceChannel: 'RSC Website',
+      eveningDining: 'Yes - some may choose to eat there but no formal meal required',
+      raceFormat: 'Fleet',
+      bringRaceOfficer: 'No',
+      bringRibs: 'No',
+      volunteerHelpers: '1-5',
+      willingToShare: 'Yes',
+      handleEntriesRegistration: 'Yes',
+      needClubResults: 'Yes',
+      entryRestrictions: 'No',
+      waiveRestrictionsForRsc: 'Yes',
+      accommodationChoice: 'Yes',
+      accommodationOther: '',
+      memberCoordinator: '',
       notes: '',
+      gdprAccepted: false,
     });
     setTimeout(() => {
       setRequestSubmitted(false);
@@ -501,10 +645,81 @@ export default function App() {
     const netSurplus = totalIncome - totalCost;
     const breakEvenBoats =
       (f.entryFeePerBoat || 0) > 0
-        ? Math.max(0, Math.ceil((totalCost - (f.barCateringNet || 0) - (f.sponsorIncome || 0)) / f.entryFeePerBoat))
+        ? Math.max(
+            0,
+            Math.ceil((totalCost - (f.barCateringNet || 0) - (f.sponsorIncome || 0)) / f.entryFeePerBoat)
+          )
         : 0;
     return { entryRev, totalIncome, totalCost, netSurplus, breakEvenBoats };
   };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#07111F] flex items-center justify-center text-yellow-400 font-semibold">
+        Checking Rutland Sailing Club session...
+      </div>
+    );
+  }
+
+  // --- UK GDPR COMMITTEE PIN GATE ---
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-[#07111F] text-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-[#0E1E36] border border-yellow-400/30 rounded-2xl p-6 shadow-2xl space-y-5">
+          <div className="flex items-center gap-3">
+            <RscFlagEmblem className="w-12 h-11" />
+            <div>
+              <h1 className="text-lg font-extrabold text-yellow-400">Rutland Sailing Club</h1>
+              <p className="text-xs text-slate-300">Open Events Governance &amp; Approval Portal</p>
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-[#091426] border border-slate-800 space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-400">
+              <ShieldCheck className="w-4 h-4" />
+              <span>UK GDPR Protected Committee Access</span>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              This portal contains volunteer contact details and event governance records. Enter the
+              RSC Committee PIN to unlock live database sync.
+            </p>
+          </div>
+
+          <form onSubmit={handlePinUnlock} className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Committee Access PIN
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <input
+                  type="password"
+                  required
+                  placeholder="Enter Committee PIN"
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value)}
+                  className="w-full bg-[#091426] border border-slate-700 rounded-xl pl-9 pr-3.5 py-2.5 text-white text-sm tracking-widest"
+                />
+              </div>
+            </div>
+
+            {pinError && (
+              <p className="text-xs text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-lg p-2.5">
+                {pinError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold text-sm shadow-lg"
+            >
+              Unlock Governance Portal
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   const selectedEvent = events.find((e) => e.id === selectedEventId) || events[0];
   const committeeQueue = events.filter(
@@ -520,16 +735,18 @@ export default function App() {
       id: 'committee',
       label: 'Sailing Committee',
       icon: Award,
-      badge: events.filter((e) => e.status === 'Sailing Committee Review' || e.status === 'Open Team Approved').length,
+      badge: events.filter(
+        (e) => e.status === 'Sailing Committee Review' || e.status === 'Open Team Approved'
+      ).length,
     },
     { id: 'finance', label: 'Break-Even & P&L', icon: PoundSterling },
     { id: 'pool', label: 'DW Coxswain & RO Pool', icon: LifeBuoy, badge: volunteers.length },
-    { id: 'request', label: 'New Event Request', icon: Plus },
+    { id: 'request', label: 'Website Event Form', icon: Plus },
   ];
 
   return (
     <div className="min-h-screen bg-[#07111F] text-slate-100 font-sans pb-16">
-      {/* TOP HEADER WITH RUTLAND BURGEE LOGO & YELLOW TITLE */}
+      {/* TOP HEADER */}
       <header className="sticky top-0 z-40 bg-[#0B192C]/95 backdrop-blur border-b border-slate-800 shadow-lg">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -540,17 +757,16 @@ export default function App() {
                   Rutland Sailing Club
                 </h1>
                 <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 border border-yellow-400/30">
-                  v1.2.0
+                  v1.4.0
                 </span>
               </div>
               <p className="text-xs sm:text-sm font-medium text-yellow-200/90">
-                Open Events Governance & Approval Portal
+                Open Events Governance &amp; Approval Portal
               </p>
             </div>
           </div>
 
-          {/* LIVE FIRESTORE STATUS INDICATOR + MOBILE MENU BUTTON */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <div
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
                 dbStatus === 'live'
@@ -559,17 +775,25 @@ export default function App() {
                   ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                   : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
               }`}
-              title="Cloud Firestore Sync Status"
+              title="Authenticated Cloud Firestore Sync"
             >
               <Database className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">
                 {dbStatus === 'live'
-                  ? 'Firestore Live'
+                  ? 'GDPR Secured • Live'
                   : dbStatus === 'error'
                   ? 'DB Offline'
                   : 'Syncing...'}
               </span>
             </div>
+
+            <button
+              onClick={handleLockPortal}
+              className="p-2 rounded-lg bg-slate-800/90 border border-slate-700 text-slate-300 hover:text-yellow-300"
+              title="Lock Portal"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
 
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -581,7 +805,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* TRADITIONAL NAVIGATION MENU BAR (DESKTOP HORIZONTAL / MOBILE DROPDOWN) */}
+        {/* NAVIGATION BAR */}
         <nav
           className={`bg-[#091526] border-t border-slate-800/80 ${
             mobileMenuOpen ? 'block' : 'hidden md:block'
@@ -611,9 +835,7 @@ export default function App() {
                   {typeof item.badge === 'number' && (
                     <span
                       className={`text-xs px-1.5 py-0.5 rounded-full font-bold ${
-                        isActive
-                          ? 'bg-slate-950 text-yellow-400'
-                          : 'bg-slate-800 text-slate-300'
+                        isActive ? 'bg-slate-950 text-yellow-400' : 'bg-slate-800 text-slate-300'
                       }`}
                     >
                       {item.badge}
@@ -626,7 +848,7 @@ export default function App() {
         </nav>
       </header>
 
-      {/* MAIN CONTENT CONTAINER */}
+      {/* MAIN CONTENT */}
       <main className="max-w-6xl mx-auto px-4 pt-6 space-y-6">
         {dbStatus === 'error' && (
           <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-sm flex items-start gap-3">
@@ -639,15 +861,18 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 1: OPEN EVENT APPROVAL PIPELINE (RSC OPEN EVENT PROCESS.PPTX)    */}
+        {/* TAB 1: OPEN EVENT APPROVAL PIPELINE                                 */}
         {/* =================================================================== */}
         {activeTab === 'pipeline' && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-xl font-bold text-white">Open Event Application & Approval Pipeline</h2>
+                <h2 className="text-xl font-bold text-white">
+                  Open Event Application &amp; Approval Pipeline
+                </h2>
                 <p className="text-sm text-slate-400">
-                  Tracks bids from RSC Website or Committee Member through Open Team, Functional Reviews & Sailing Committee.
+                  Tracks bids from RSC Website or Committee Member through Open Team, Functional
+                  Reviews &amp; Sailing Committee.
                 </p>
               </div>
               <button
@@ -662,6 +887,7 @@ export default function App() {
             <div className="grid grid-cols-1 gap-5">
               {events.map((evt) => {
                 const r = evt.reviews || {};
+                const fd = evt.formDetails || {};
                 const functionalDone =
                   r.raceOrganisation === 'approved' &&
                   r.facilities === 'approved' &&
@@ -672,7 +898,6 @@ export default function App() {
                     key={evt.id}
                     className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4"
                   >
-                    {/* Top Row: Event Title, Source Channel, Coordinator & Status Badge */}
                     <div className="flex flex-col md:flex-row md:items-start justify-between gap-3 border-b border-slate-800 pb-4">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -680,14 +905,28 @@ export default function App() {
                             Via: {evt.sourceChannel}
                           </span>
                           <span className="text-xs font-semibold px-2 py-0.5 rounded bg-yellow-400/10 text-yellow-300 border border-yellow-400/30">
-                            Member Coordinator: {evt.memberCoordinator}
+                            RSC Sponsor: {evt.memberCoordinator}
                           </span>
+                          {fd.raceFormat && (
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                              {fd.raceFormat} Format
+                            </span>
+                          )}
                         </div>
                         <h3 className="text-lg font-bold text-white">{evt.title}</h3>
                         <p className="text-xs text-slate-400">
-                          {evt.classAssoc} • <strong className="text-slate-200">{evt.proposedDates}</strong> • Est.{' '}
+                          {evt.classAssoc} •{' '}
+                          <strong className="text-slate-200">{evt.proposedDates}</strong> • Est.{' '}
                           <strong className="text-slate-200">{evt.expectedBoats} boats</strong>
                         </p>
+                        {evt.organiserName && (
+                          <p className="text-xs text-slate-400">
+                            Organiser:{' '}
+                            <span className="text-slate-200 font-medium">{evt.organiserName}</span>
+                            {evt.organiserPosition ? ` (${evt.organiserPosition})` : ''}
+                            {evt.contactEmail ? ` • ${evt.contactEmail}` : ''}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex flex-col items-start md:items-end gap-1.5">
@@ -705,9 +944,52 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* 4-Stage RSC Process Flow */}
+                    {/* Website Request Form Operational Summary Strip */}
+                    {evt.formDetails && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs bg-[#091426]/80 border border-slate-800/90 rounded-xl p-3">
+                        <div className="space-y-1">
+                          <p className="font-bold text-sky-400 flex items-center gap-1">
+                            <Flag className="w-3.5 h-3.5" /> Race Org Inputs
+                          </p>
+                          <p className="text-slate-300">
+                            Own RO: <strong>{fd.bringRaceOfficer || 'TBC'}</strong> • Share Fleet:{' '}
+                            <strong>{fd.willingToShare || 'TBC'}</strong>
+                          </p>
+                          <p className="text-slate-400">
+                            Entries: {fd.handleEntriesRegistration || 'TBC'} • Club Results:{' '}
+                            {fd.needClubResults || 'TBC'}
+                          </p>
+                        </div>
+
+                        <div className="space-y-1">
+                          <p className="font-bold text-emerald-400 flex items-center gap-1">
+                            <LifeBuoy className="w-3.5 h-3.5" /> Coxswain &amp; Safety Inputs
+                          </p>
+                          <p className="text-slate-300">
+                            Bringing RIBs: <strong>{fd.bringRibs || 'TBC'}</strong>
+                          </p>
+                          <p className="text-slate-400">
+                            Class Helpers Offered: <strong>{fd.volunteerHelpers || 'TBC'}</strong>
+                          </p>
+                        </div>
+
+                        <div className="space-y-1">
+                          <p className="font-bold text-amber-400 flex items-center gap-1">
+                            <Utensils className="w-3.5 h-3.5" /> Facilities &amp; Member Access
+                          </p>
+                          <p className="text-slate-300 truncate" title={fd.eveningDining}>
+                            Dining: <strong>{fd.eveningDining || 'TBC'}</strong>
+                          </p>
+                          <p className="text-slate-400">
+                            Accomm: {fd.accommodationInterest || 'TBC'} • Waive Restrictions:{' '}
+                            {fd.waiveRestrictionsForRsc || 'TBC'}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 4-Stage Process */}
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                      {/* Stage 1: Initial Review by Open Team */}
                       <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3">
                         <div>
                           <span className="text-[11px] font-bold uppercase tracking-wider text-yellow-400">
@@ -744,7 +1026,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Stage 2: Parallel Functional Reviews (Race Org, Facilities, Coxswains) */}
                       <div className="md:col-span-2 bg-[#091426] border border-slate-800 rounded-xl p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
@@ -804,7 +1085,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Stage 3 & 4: Open Team Sign-Off -> Sailing Committee */}
                       <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3">
                         <div>
                           <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-400">
@@ -814,7 +1094,7 @@ export default function App() {
                             Submit to Sailing Committee
                           </p>
                           <p className="text-xs text-slate-400 mt-1">
-                            Requires Race Org, Facilities & Coxswain acceptance.
+                            Requires Race Org, Facilities &amp; Coxswain acceptance.
                           </p>
                         </div>
 
@@ -836,11 +1116,26 @@ export default function App() {
                       </div>
                     </div>
 
-                    {evt.notes && (
-                      <p className="text-xs text-slate-300 bg-slate-900/80 px-3 py-2 rounded-lg border border-slate-800">
-                        <strong className="text-yellow-400">Notes:</strong> {evt.notes}
-                      </p>
-                    )}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+                      {evt.notes ? (
+                        <p className="text-xs text-slate-300 bg-slate-900/80 px-3 py-2 rounded-lg border border-slate-800 flex-1">
+                          <strong className="text-yellow-400">Notes:</strong> {evt.notes}
+                        </p>
+                      ) : (
+                        <div />
+                      )}
+
+                      {!evt.gdprPurged && evt.contactEmail && (
+                        <button
+                          onClick={() => handleGdprPurgeContact(evt.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700 shrink-0"
+                          title="UK GDPR Retention: Redact external organiser contact details while preserving event metrics"
+                        >
+                          <UserX className="w-3.5 h-3.5 text-amber-400" />
+                          GDPR Purge Organiser
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -864,7 +1159,7 @@ export default function App() {
                   </h2>
                   <p className="text-sm text-slate-300 mt-1">
                     Final governance sign-off converts provisional calendar holds into{' '}
-                    <strong className="text-emerald-300">Confirmed Dates</strong> and triggers the 6-Month Operational Lifecycle.
+                    <strong className="text-emerald-300">Confirmed Dates</strong>.
                   </p>
                 </div>
                 <Award className="w-10 h-10 text-yellow-400 shrink-0" />
@@ -873,9 +1168,12 @@ export default function App() {
 
             {committeeQueue.length === 0 ? (
               <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-8 text-center space-y-2">
-                <p className="text-base font-semibold text-white">No events currently awaiting Sailing Committee ratification.</p>
+                <p className="text-base font-semibold text-white">
+                  No events currently awaiting Sailing Committee ratification.
+                </p>
                 <p className="text-sm text-slate-400">
-                  Events appear here once Race Organisation, Facilities, Coxswains, and the Open Team approve them in the pipeline.
+                  Events appear here once Race Organisation, Facilities, Coxswains, and the Open
+                  Team approve them in the pipeline.
                 </p>
               </div>
             ) : (
@@ -894,7 +1192,7 @@ export default function App() {
                           <div>
                             <h3 className="text-lg font-bold text-white">{evt.title}</h3>
                             <p className="text-xs text-slate-400">
-                              {evt.proposedDates} • {evt.expectedBoats} Boats • Coordinator:{' '}
+                              {evt.proposedDates} • {evt.expectedBoats} Boats • RSC Sponsor:{' '}
                               <span className="text-slate-200">{evt.memberCoordinator}</span>
                             </p>
                           </div>
@@ -907,7 +1205,6 @@ export default function App() {
                           </span>
                         </div>
 
-                        {/* Functional Sign-Off Summary */}
                         <div className="grid grid-cols-3 gap-2 text-center">
                           <div className="p-2 rounded-lg bg-[#091426] border border-slate-800">
                             <p className="text-[11px] text-slate-400">Race Org</p>
@@ -923,7 +1220,6 @@ export default function App() {
                           </div>
                         </div>
 
-                        {/* Projected Financial Snapshot */}
                         <div className="p-3 rounded-xl bg-[#091426] border border-slate-800 flex items-center justify-between text-xs">
                           <div>
                             <span className="text-slate-400 block">Projected Club Surplus</span>
@@ -940,7 +1236,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Committee Action Buttons */}
                       <div className="pt-2 border-t border-slate-800 flex items-center gap-3">
                         <button
                           onClick={() => handleGateUpdate(evt, 'sailingCommittee', 'approved')}
@@ -979,9 +1274,11 @@ export default function App() {
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-xl font-bold text-white">Event Financial & Break-Even Model</h2>
+                <h2 className="text-xl font-bold text-white">
+                  Event Financial &amp; Break-Even Model
+                </h2>
                 <p className="text-sm text-slate-400">
-                  Live P&L modelling synced to Cloud Firestore for Subcommittee & Sailing Committee review.
+                  Live P&amp;L modelling synced to Cloud Firestore.
                 </p>
               </div>
               <select
@@ -1008,14 +1305,15 @@ export default function App() {
 
               return (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                  {/* Inputs Card */}
                   <div className="lg:col-span-2 bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 space-y-4">
                     <h3 className="text-base font-bold text-yellow-400">
-                      Revenue & Cost Assumptions ({selectedEvent.expectedBoats} Expected Boats)
+                      Revenue &amp; Cost Assumptions ({selectedEvent.expectedBoats} Expected Boats)
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Entry Fee per Boat (£)</label>
+                        <label className="block text-xs text-slate-400 mb-1">
+                          Entry Fee per Boat (£)
+                        </label>
                         <input
                           type="number"
                           value={f.entryFeePerBoat || 0}
@@ -1024,7 +1322,9 @@ export default function App() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Net Bar & Galley Contribution (£)</label>
+                        <label className="block text-xs text-slate-400 mb-1">
+                          Net Bar &amp; Galley Contribution (£)
+                        </label>
                         <input
                           type="number"
                           value={f.barCateringNet || 0}
@@ -1033,7 +1333,9 @@ export default function App() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Sponsorship / Class Grant (£)</label>
+                        <label className="block text-xs text-slate-400 mb-1">
+                          Sponsorship / Class Grant (£)
+                        </label>
                         <input
                           type="number"
                           value={f.sponsorIncome || 0}
@@ -1042,7 +1344,9 @@ export default function App() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Safety Boats & Fuel Cost (£)</label>
+                        <label className="block text-xs text-slate-400 mb-1">
+                          Safety Boats &amp; Fuel Cost (£)
+                        </label>
                         <input
                           type="number"
                           value={f.safetyFuelCost || 0}
@@ -1051,7 +1355,9 @@ export default function App() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Race Management & Marks (£)</label>
+                        <label className="block text-xs text-slate-400 mb-1">
+                          Race Management &amp; Marks (£)
+                        </label>
                         <input
                           type="number"
                           value={f.raceMgmtCost || 0}
@@ -1060,7 +1366,9 @@ export default function App() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Admin, Trophies & Overheads (£)</label>
+                        <label className="block text-xs text-slate-400 mb-1">
+                          Admin, Trophies &amp; Overheads (£)
+                        </label>
                         <input
                           type="number"
                           value={f.adminOverheads || 0}
@@ -1071,24 +1379,31 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Output Summary Card */}
                   <div className="bg-[#0E1E36] border border-yellow-400/30 rounded-2xl p-5 flex flex-col justify-between space-y-4">
                     <div className="space-y-3">
-                      <h3 className="text-base font-bold text-white">Projected P&L Summary</h3>
+                      <h3 className="text-base font-bold text-white">Projected P&amp;L Summary</h3>
                       <div className="flex justify-between text-sm py-1.5 border-b border-slate-800">
                         <span className="text-slate-400">Entry Fee Revenue</span>
-                        <span className="font-semibold text-white">£{pnl.entryRev.toLocaleString()}</span>
+                        <span className="font-semibold text-white">
+                          £{pnl.entryRev.toLocaleString()}
+                        </span>
                       </div>
                       <div className="flex justify-between text-sm py-1.5 border-b border-slate-800">
                         <span className="text-slate-400">Total Gross Income</span>
-                        <span className="font-semibold text-sky-300">£{pnl.totalIncome.toLocaleString()}</span>
+                        <span className="font-semibold text-sky-300">
+                          £{pnl.totalIncome.toLocaleString()}
+                        </span>
                       </div>
                       <div className="flex justify-between text-sm py-1.5 border-b border-slate-800">
                         <span className="text-slate-400">Direct Event Costs</span>
-                        <span className="font-semibold text-rose-300">-£{pnl.totalCost.toLocaleString()}</span>
+                        <span className="font-semibold text-rose-300">
+                          -£{pnl.totalCost.toLocaleString()}
+                        </span>
                       </div>
                       <div className="p-3 rounded-xl bg-[#091426] border border-slate-800">
-                        <span className="text-xs text-slate-400 block">Projected Net Club Surplus</span>
+                        <span className="text-xs text-slate-400 block">
+                          Projected Net Club Surplus
+                        </span>
                         <span
                           className={`text-2xl font-extrabold ${
                             pnl.netSurplus >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -1113,15 +1428,18 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 4: EDITABLE DW COXSWAIN & RACE OFFICER POOL                     */}
+        {/* TAB 4: DW COXSWAIN & RACE OFFICER POOL                              */}
         {/* =================================================================== */}
         {activeTab === 'pool' && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-xl font-bold text-white">DW Coxswain & Race Officer Pool</h2>
+                <h2 className="text-xl font-bold text-white">
+                  DW Coxswain &amp; Race Officer Pool
+                </h2>
                 <p className="text-sm text-slate-400">
-                  Add, edit qualifications, update availability, or remove approved volunteers in real time.
+                  UK GDPR Minimised Roster: Stores role, RYA qualification, availability &amp;
+                  contact number only.
                 </p>
               </div>
               <button
@@ -1133,13 +1451,14 @@ export default function App() {
               </button>
             </div>
 
-            {/* Add New Volunteer Form */}
             {showAddVol && (
               <form
                 onSubmit={handleSaveNewVolunteer}
                 className="bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-5 space-y-4"
               >
-                <h3 className="text-base font-bold text-yellow-400">Add to DW Coxswain / RO Pool</h3>
+                <h3 className="text-base font-bold text-yellow-400">
+                  Add to DW Coxswain / RO Pool
+                </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-sm">
                   <input
                     required
@@ -1155,7 +1474,7 @@ export default function App() {
                   >
                     <option value="DW Coxswain">DW Coxswain</option>
                     <option value="Race Officer">Race Officer</option>
-                    <option value="Both (RO & DW Coxswain)">Both (RO & DW Coxswain)</option>
+                    <option value="Both (RO & DW Coxswain)">Both (RO &amp; DW Coxswain)</option>
                   </select>
                   <input
                     placeholder="Qualification (e.g. RYA Safety Boat)"
@@ -1185,7 +1504,6 @@ export default function App() {
               </form>
             )}
 
-            {/* Volunteer List with Inline Edit & Delete */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {volunteers.map((vol) => {
                 const isEditing = editingVolId === vol.id;
@@ -1210,7 +1528,9 @@ export default function App() {
                           >
                             <option value="DW Coxswain">DW Coxswain</option>
                             <option value="Race Officer">Race Officer</option>
-                            <option value="Both (RO & DW Coxswain)">Both (RO & DW Coxswain)</option>
+                            <option value="Both (RO & DW Coxswain)">
+                              Both (RO &amp; DW Coxswain)
+                            </option>
                           </select>
                           <input
                             value={volForm.phone}
@@ -1221,13 +1541,17 @@ export default function App() {
                         </div>
                         <input
                           value={volForm.qualification}
-                          onChange={(e) => setVolForm({ ...volForm, qualification: e.target.value })}
+                          onChange={(e) =>
+                            setVolForm({ ...volForm, qualification: e.target.value })
+                          }
                           placeholder="Qualifications"
                           className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-1.5 text-white text-xs"
                         />
                         <input
                           value={volForm.availability}
-                          onChange={(e) => setVolForm({ ...volForm, availability: e.target.value })}
+                          onChange={(e) =>
+                            setVolForm({ ...volForm, availability: e.target.value })
+                          }
                           placeholder="Availability"
                           className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-1.5 text-white text-xs"
                         />
@@ -1267,7 +1591,7 @@ export default function App() {
                             <button
                               onClick={() => handleDeleteVolunteer(vol.id)}
                               className="p-2 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white"
-                              title="Remove Volunteer"
+                              title="Remove Volunteer (UK GDPR Right to Erasure)"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -1275,7 +1599,9 @@ export default function App() {
                         </div>
                         <div className="text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
                           <span>{vol.availability}</span>
-                          {vol.phone && <span className="text-slate-300 font-medium">{vol.phone}</span>}
+                          {vol.phone && (
+                            <span className="text-slate-300 font-medium">{vol.phone}</span>
+                          )}
                         </div>
                       </>
                     )}
@@ -1287,19 +1613,20 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 5: NEW OPEN EVENT REQUEST INTAKE FORM                           */}
+        {/* TAB 5: FULL RSC WEBSITE OPEN EVENT REQUEST FORM (ALL 18 FIELDS)     */}
         {/* =================================================================== */}
         {activeTab === 'request' && (
-          <div className="max-w-2xl mx-auto bg-[#0E1E36] border border-slate-800 rounded-2xl p-6 shadow-xl space-y-5">
-            <div>
+          <div className="max-w-3xl mx-auto bg-[#0E1E36] border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
+            <div className="border-b border-slate-800 pb-4">
               <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">
-                Process Entry Point
+                Mirrors RSC Website Form (rearcommsailing@rutlandsailingclub.co.uk)
               </span>
               <h2 className="text-xl font-bold text-white mt-0.5">
-                Request for Open Event (Website / Committee Member)
+                RSC — Open Event Request Form
               </h2>
-              <p className="text-sm text-slate-400 mt-1">
-                Every bid requires an internal <strong className="text-slate-200">RSC Member Coordinator</strong> before entering the Open Team qualification gate.
+              <p className="text-xs text-slate-400 mt-1">
+                Priority is given to bigger fleets or events with connections to Rutland SC
+                members&apos; fleets.
               </p>
             </div>
 
@@ -1310,132 +1637,437 @@ export default function App() {
                 <p className="text-xs text-slate-300">Routing to Open Team Initial Review...</p>
               </div>
             ) : (
-              <form onSubmit={handleCreateEventRequest} className="space-y-4 text-sm">
+              <form onSubmit={handleCreateEventRequest} className="space-y-5 text-sm">
+                {/* SECTION A: ORGANISER & CLASS DETAILS */}
+                <div className="space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                    1. Organiser &amp; Class Details
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Name of Organiser *
+                      </label>
+                      <input
+                        required
+                        placeholder="Full name"
+                        value={requestForm.organiserName}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, organiserName: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Contact Email / Phone Number *
+                      </label>
+                      <input
+                        required
+                        placeholder="email@class.org / 07700..."
+                        value={requestForm.contactEmail}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, contactEmail: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Which Class are you representing? *
+                      </label>
+                      <input
+                        required
+                        placeholder="e.g. Solo, RS Aero, Fireball"
+                        value={requestForm.classAssoc}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, classAssoc: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Position within Class / Association *
+                      </label>
+                      <input
+                        required
+                        placeholder="e.g. Fixtures Secretary, Class Chair"
+                        value={requestForm.organiserPosition}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, organiserPosition: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* SECTION B: EVENT DATES, FLEET SIZE & MEMBER SPONSOR */}
+                <div className="space-y-3 pt-2 border-t border-slate-800">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-400">
+                    2. Event Dates, Fleet Size &amp; Rutland Member Support
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Name of Event you wish to hold at RSC *
+                      </label>
+                      <input
+                        required
+                        placeholder="e.g. UK National Championships 2027"
+                        value={requestForm.title}
+                        onChange={(e) => setRequestForm({ ...requestForm, title: e.target.value })}
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Preferred Date / Date Options *
+                      </label>
+                      <input
+                        required
+                        placeholder="e.g. 12–13 June 2027 (or 19–20 June)"
+                        value={requestForm.proposedDates}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, proposedDates: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Estimated Number of Boats *
+                      </label>
+                      <input
+                        type="number"
+                        required
+                        value={requestForm.expectedBoats}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, expectedBoats: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-yellow-300 mb-1">
+                        Rutland Member Supporting Event (Coordinator) *
+                      </label>
+                      <input
+                        required
+                        placeholder="Name of Rutland SC member sponsor"
+                        value={requestForm.memberCoordinator}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, memberCoordinator: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-yellow-400/50 rounded-xl px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* SECTION C: RACE MANAGEMENT, RIBS & VOLUNTEERS */}
+                <div className="space-y-3 pt-2 border-t border-slate-800">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                    3. Race Organisation &amp; On-Water Support
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Fleet or Handicap Event?
+                      </label>
+                      <select
+                        value={requestForm.raceFormat}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, raceFormat: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="Fleet">Fleet</option>
+                        <option value="Handicap">Handicap</option>
+                        <option value="Mix">Mix</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Bringing a Race Officer?
+                      </label>
+                      <select
+                        value={requestForm.bringRaceOfficer}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, bringRaceOfficer: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="Yes">Yes</option>
+                        <option value="No">No</option>
+                        <option value="Maybe">Maybe</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Bringing RIBs to Support?
+                      </label>
+                      <select
+                        value={requestForm.bringRibs}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, bringRibs: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="Yes">Yes</option>
+                        <option value="No">No</option>
+                        <option value="Maybe">Maybe</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Able to Provide Helpers?
+                      </label>
+                      <select
+                        value={requestForm.volunteerHelpers}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, volunteerHelpers: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="No">No</option>
+                        <option value="1-5">1-5</option>
+                        <option value="5+">5+</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Willing to Share with Another Fleet?
+                      </label>
+                      <select
+                        value={requestForm.willingToShare}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, willingToShare: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="Yes">Yes</option>
+                        <option value="No">No</option>
+                        <option value="Maybe">Maybe</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Collect Entries &amp; Registration?
+                      </label>
+                      <select
+                        value={requestForm.handleEntriesRegistration}
+                        onChange={(e) =>
+                          setRequestForm({
+                            ...requestForm,
+                            handleEntriesRegistration: e.target.value,
+                          })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="Yes">Yes</option>
+                        <option value="No">No</option>
+                        <option value="Maybe">Maybe</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Need Club to Process Results?
+                      </label>
+                      <select
+                        value={requestForm.needClubResults}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, needClubResults: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="Yes">Yes</option>
+                        <option value="No">No</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Restrictions on Who Can Enter?
+                      </label>
+                      <select
+                        value={requestForm.entryRestrictions}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, entryRestrictions: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="No">No</option>
+                        <option value="Yes">Yes</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Waive Restrictions for RSC Members?
+                      </label>
+                      <select
+                        value={requestForm.waiveRestrictionsForRsc}
+                        onChange={(e) =>
+                          setRequestForm({
+                            ...requestForm,
+                            waiveRestrictionsForRsc: e.target.value,
+                          })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="Yes">Yes</option>
+                        <option value="No">No</option>
+                        <option value="Maybe">Maybe</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* SECTION D: CATERING, ACCOMMODATION & SUBMISSION CHANNEL */}
+                <div className="space-y-3 pt-2 border-t border-slate-800">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                    4. Catering, Accommodation &amp; Intake Channel
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Wish to Eat at the Club on an Evening? *
+                      </label>
+                      <select
+                        value={requestForm.eveningDining}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, eveningDining: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="Yes - would like to explore a sit down dinner">
+                          Yes - would like to explore a sit down dinner
+                        </option>
+                        <option value="Yes - some may choose to eat there but no formal meal required">
+                          Yes - some may choose to eat there but no formal meal required
+                        </option>
+                        <option value="No - we would prefer to go to another venue">
+                          No - we would prefer to go to another venue
+                        </option>
+                        <option value="Unsure at this time">Unsure at this time</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Interest in Club or Camping Accommodation?
+                      </label>
+                      <select
+                        value={requestForm.accommodationChoice}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, accommodationChoice: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="Yes">Yes</option>
+                        <option value="No">No</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+
+                    {requestForm.accommodationChoice === 'Other' && (
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">
+                          Accommodation Details (Other)
+                        </label>
+                        <input
+                          placeholder="Specify campervan / motorhome / local accommodation notes"
+                          value={requestForm.accommodationOther}
+                          onChange={(e) =>
+                            setRequestForm({ ...requestForm, accommodationOther: e.target.value })
+                          }
+                          className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-xs"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Submission Channel
+                      </label>
+                      <select
+                        value={requestForm.sourceChannel}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, sourceChannel: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                      >
+                        <option value="RSC Website">Request for Open Event — via RSC Website</option>
+                        <option value="Committee Member">
+                          Request for Open Event — Committee Member
+                        </option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Est. Entry Fee per Boat (£)
+                      </label>
+                      <input
+                        type="number"
+                        value={requestForm.entryFeePerBoat}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, entryFeePerBoat: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Event Title *
-                  </label>
-                  <input
-                    required
-                    placeholder="e.g. Solo National Championships 2027"
-                    value={requestForm.title}
-                    onChange={(e) => setRequestForm({ ...requestForm, title: e.target.value })}
-                    className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Submission Channel *
-                    </label>
-                    <select
-                      value={requestForm.sourceChannel}
-                      onChange={(e) => setRequestForm({ ...requestForm, sourceChannel: e.target.value })}
-                      className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
-                    >
-                      <option value="RSC Website">Request for Open Event — via RSC Website</option>
-                      <option value="Committee Member">Request for Open Event — Committee Member</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-yellow-300 mb-1">
-                      RSC Member Coordinator (Mandatory) *
-                    </label>
-                    <input
-                      required
-                      placeholder="Club member sponsoring this event"
-                      value={requestForm.memberCoordinator}
-                      onChange={(e) =>
-                        setRequestForm({ ...requestForm, memberCoordinator: e.target.value })
-                      }
-                      className="w-full bg-[#091426] border border-yellow-400/50 rounded-xl px-3.5 py-2.5 text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Class Association
-                    </label>
-                    <input
-                      placeholder="e.g. UK Solo Class Association"
-                      value={requestForm.classAssoc}
-                      onChange={(e) => setRequestForm({ ...requestForm, classAssoc: e.target.value })}
-                      className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Proposed Dates
-                    </label>
-                    <input
-                      placeholder="e.g. 12–13 June 2027"
-                      value={requestForm.proposedDates}
-                      onChange={(e) =>
-                        setRequestForm({ ...requestForm, proposedDates: e.target.value })
-                      }
-                      className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Expected Boats
-                    </label>
-                    <input
-                      type="number"
-                      value={requestForm.expectedBoats}
-                      onChange={(e) =>
-                        setRequestForm({ ...requestForm, expectedBoats: e.target.value })
-                      }
-                      className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Est. Entry Fee (£)
-                    </label>
-                    <input
-                      type="number"
-                      value={requestForm.entryFeePerBoat}
-                      onChange={(e) =>
-                        setRequestForm({ ...requestForm, entryFeePerBoat: e.target.value })
-                      }
-                      className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Organiser Email
-                    </label>
-                    <input
-                      type="email"
-                      placeholder="name@class.org"
-                      value={requestForm.contactEmail}
-                      onChange={(e) =>
-                        setRequestForm({ ...requestForm, contactEmail: e.target.value })
-                      }
-                      className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Facility, Safety & Race Notes
+                    Additional Committee / Facility Notes
                   </label>
                   <textarea
-                    rows={3}
-                    placeholder="Number of courses, camping requirements, RIB cover notes..."
+                    rows={2}
+                    placeholder="Any extra context for Open Team, Race Org, Facilities or Coxswains..."
                     value={requestForm.notes}
                     onChange={(e) => setRequestForm({ ...requestForm, notes: e.target.value })}
-                    className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
+                    className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-xs"
                   />
+                </div>
+
+                {/* UK GDPR PRIVACY NOTICE & CONSENT */}
+                <div className="p-3.5 rounded-xl bg-[#091426] border border-slate-700/80 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-400">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>UK GDPR &amp; Rutland Sailing Club Data Privacy Notice</span>
+                  </div>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Personal contact details submitted in this form are processed by Rutland Sailing
+                    Club solely for evaluating and administering Open Event applications in
+                    accordance with UK GDPR and the Club Privacy Policy, and are redacted once the
+                    event concludes.
+                  </p>
+                  <label className="flex items-start gap-2 pt-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={requestForm.gdprAccepted}
+                      onChange={(e) =>
+                        setRequestForm({ ...requestForm, gdprAccepted: e.target.checked })
+                      }
+                      className="mt-0.5 rounded border-slate-600 text-yellow-400 focus:ring-yellow-400"
+                    />
+                    <span className="text-xs font-semibold text-slate-200">
+                      I confirm the Class Organiser has consented to sharing their contact details
+                      with the RSC Open Team and Sailing Committee. *
+                    </span>
+                  </label>
                 </div>
 
                 <button
