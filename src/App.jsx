@@ -741,7 +741,7 @@ export default function App() {
     },
     { id: 'finance', label: 'Break-Even & P&L', icon: PoundSterling },
     { id: 'pool', label: 'DW Coxswain & RO Pool', icon: LifeBuoy, badge: volunteers.length },
-    { id: 'request', label: 'Website Event Form', icon: Plus },
+    { id: 'request', label: 'Event Form', icon: Plus },
   ];
 
   return (
@@ -1619,15 +1619,10 @@ export default function App() {
           <div className="max-w-3xl mx-auto bg-[#0E1E36] border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
             <div className="border-b border-slate-800 pb-4">
               <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">
-                Mirrors RSC Website Form (rearcommsailing@rutlandsailingclub.co.uk)
               </span>
               <h2 className="text-xl font-bold text-white mt-0.5">
                 RSC — Open Event Request Form
               </h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Priority is given to bigger fleets or events with connections to Rutland SC
-                members&apos; fleets.
-              </p>
             </div>
 
             {requestSubmitted ? (
