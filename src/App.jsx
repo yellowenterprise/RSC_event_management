@@ -1,12 +1,13 @@
 /**
  * ============================================================================
- * APP:     rsc_event_management (App 1 — Governance, Pipeline & Busyness Matrix)
- * VERSION: v1.4.0 (Batch 1 — Shared Fleet Resources & Club Busyness Matrix)
+ * APP:     rsc_event_management (App 1 — Governance, Pipeline, Matrix & SCM Sync)
+ * VERSION: v1.5.0 (Batch 2 — SCM CSV Sync Dropzone, Diff/Preview, Templates & Export)
  * UPDATED: 6 December 2026
- * DB:      rsc-events-database (Collections: rsc_open_events, rsc_resources, rsc_volunteer_pool)
+ * DB:      rsc-events-database (Collections: rsc_open_events, rsc_resources, rsc_volunteer_pool, rsc_duty_rosters, rsc_system_lists)
  * ============================================================================
  */
-const APP_VERSION = 'v1.4.0 • Batch 1';
+const APP_VERSION = 'v1.5.0 • Batch 2';
+
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   collection,
@@ -45,6 +46,11 @@ import {
   Anchor,
   Layers,
   Wrench,
+  UploadCloud,
+  Download,
+  RefreshCw,
+  FileSpreadsheet,
+  ArrowLeftRight,
 } from 'lucide-react';
 
 // Shared Committee Access PIN
@@ -180,7 +186,78 @@ const DEFAULT_CLUB_RESOURCES = [
   },
 ];
 
-// --- INITIAL SEED DATA WITH FULL WEBSITE FORM PARAMETERS + RESOURCE ALLOCATIONS ---
+// --- DEFAULT RESOURCE TEMPLATES FOR RECURRING SCM FIXTURES ---
+const DEFAULT_SCM_TEMPLATES = [
+  {
+    id: 'scm-tpl-racing',
+    keyword: 'Club Racing',
+    label: 'Standard Club Racing',
+    resourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-racebox'],
+  },
+  {
+    id: 'scm-tpl-training',
+    keyword: 'Training',
+    label: 'RYA / Junior Training Session',
+    resourceIds: ['res-rib-3', 'res-rib-4', 'res-slipway'],
+  },
+  {
+    id: 'scm-tpl-cruiser',
+    keyword: 'Cruiser',
+    label: 'Cruiser Series / Lift-In',
+    resourceIds: ['res-rib-1', 'res-racebox'],
+  },
+];
+
+// --- SAMPLE SCM CSVs FOR INSTANT TESTING ---
+const SAMPLE_SCM_FIXTURES_CSV = `Event Name,Dates,Session,Class,Expected Boats,Race Officer,Safety Lead
+Sunday Club Racing — Spring Series R1,04 Apr 2027,AM,Club Handicap,45,David Thorne,Mark Henderson
+RYA Adult Level 2 Training Course,04 Apr 2027,All Day,Club Training,16,Training Lead,Pauline Mercer
+Wednesday Evening Pursuit Series,07 Apr 2027,PM,All Classes,35,Claire Vance,Mark Henderson`;
+
+const SAMPLE_SCM_DUTIES_CSV = `Date,Session,Event Name,Duty Role,Volunteer Name,Email
+04 Apr 2027,AM,Sunday Club Racing — Spring Series R1,Race Officer,David Thorne,d.thorne@example.org
+04 Apr 2027,AM,Sunday Club Racing — Spring Series R1,Lead Coxswain,Mark Henderson,m.henderson@example.org
+04 Apr 2027,All Day,RYA Adult Level 2 Training Course,Senior Instructor,Pauline Mercer,p.mercer@example.org`;
+
+// --- SIMPLE CSV PARSER (HANDLES QUOTED COMMAS) ---
+function parseCsvRows(rawText) {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [];
+
+  const splitLine = (line) => {
+    const out = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        inQuotes = !inQuotes;
+      } else if (ch === ',' && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+
+  const headers = splitLine(lines[0]).map((h) => h.toLowerCase());
+  return lines.slice(1).map((line) => {
+    const vals = splitLine(line);
+    const obj = {};
+    headers.forEach((h, idx) => {
+      obj[h] = vals[idx] || '';
+    });
+    return obj;
+  });
+}
+
+// --- INITIAL SEED DATA ---
 const SEED_EVENTS = [
   {
     id: 'evt-2027-ilca-nats',
@@ -398,9 +475,21 @@ export default function App() {
   const [events, setEvents] = useState([]);
   const [resources, setResources] = useState([]);
   const [volunteers, setVolunteers] = useState([]);
+  const [dutyRosters, setDutyRosters] = useState([]);
+  const [scmTemplates, setScmTemplates] = useState(DEFAULT_SCM_TEMPLATES);
+  const [lastScmSync, setLastScmSync] = useState(null);
   const [dbStatus, setDbStatus] = useState('connecting');
   const [dbError, setDbError] = useState('');
   const [selectedEventId, setSelectedEventId] = useState(null);
+
+  // SCM Sync Dropzone State (Batch 2)
+  const [scmSyncMode, setScmSyncMode] = useState('fixtures'); // fixtures | duties
+  const [scmCsvText, setScmCsvText] = useState('');
+  const [scmPreview, setScmPreview] = useState(null);
+  const [scmSyncSuccess, setScmSyncSuccess] = useState('');
+  const [newTplKeyword, setNewTplKeyword] = useState('');
+  const [newTplLabel, setNewTplLabel] = useState('');
+  const [newTplResources, setNewTplResources] = useState(['res-cb-1', 'res-rib-1']);
 
   // Resource Matrix Filter & Add Asset State
   const [matrixFilter, setMatrixFilter] = useState('all'); // all | active | confirmed
@@ -469,6 +558,8 @@ export default function App() {
     const eventsRef = collection(db, 'rsc_open_events');
     const resourcesRef = collection(db, 'rsc_resources');
     const volsRef = collection(db, 'rsc_volunteer_pool');
+    const dutiesRef = collection(db, 'rsc_duty_rosters');
+    const scmMetaRef = doc(db, 'rsc_system_lists', 'scm_bridge_config');
 
     const unsubEvents = onSnapshot(
       eventsRef,
@@ -529,10 +620,30 @@ export default function App() {
       }
     );
 
+    const unsubDuties = onSnapshot(dutiesRef, (snapshot) => {
+      setDutyRosters(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+    });
+
+    const unsubScmMeta = onSnapshot(scmMetaRef, async (docSnap) => {
+      if (!docSnap.exists()) {
+        await setDoc(scmMetaRef, {
+          templates: DEFAULT_SCM_TEMPLATES,
+          lastSyncAt: null,
+          lastSyncSummary: '',
+        });
+      } else {
+        const data = docSnap.data();
+        if (data.templates) setScmTemplates(data.templates);
+        if (data.lastSyncAt) setLastScmSync(data);
+      }
+    });
+
     return () => {
       unsubEvents();
       unsubResources();
       unsubVols();
+      unsubDuties();
+      unsubScmMeta();
     };
   }, [user]);
 
@@ -559,6 +670,301 @@ export default function App() {
     setEvents([]);
     setResources([]);
     setVolunteers([]);
+  };
+
+  // --- BATCH 2: SCM CSV DROPZONE PARSE, DIFF/PREVIEW & COMMIT ---
+  const matchResourceTemplate = (eventTitle) => {
+    const lower = (eventTitle || '').toLowerCase();
+    const matched = scmTemplates.find((tpl) => lower.includes(tpl.keyword.toLowerCase()));
+    return matched ? matched : null;
+  };
+
+  const handleFileUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = ev.target?.result || '';
+      setScmCsvText(text);
+      buildScmDiffPreview(text, scmSyncMode);
+    };
+    reader.readAsText(file);
+  };
+
+  const buildScmDiffPreview = (rawText, mode) => {
+    setScmSyncSuccess('');
+    const rows = parseCsvRows(rawText);
+    if (rows.length === 0) {
+      setScmPreview({ error: 'No valid CSV data rows detected. Ensure header row + at least 1 data row.' });
+      return;
+    }
+
+    if (mode === 'fixtures') {
+      const items = rows.map((r, idx) => {
+        const title = r['event name'] || r['title'] || r['fixture'] || `SCM Fixture ${idx + 1}`;
+        const dates = r['dates'] || r['date'] || 'TBC';
+        const sessionSlot = r['session'] || 'All Day';
+        const classAssoc = r['class'] || 'Club Fleet';
+        const expectedBoats = Number(r['expected boats'] || r['boats'] || 30) || 30;
+        const raceOfficer = r['race officer'] || r['ro'] || '';
+        const safetyLead = r['safety lead'] || r['coxswain'] || '';
+
+        const existing = events.find(
+          (e) =>
+            e.title.toLowerCase() === title.toLowerCase() &&
+            (e.proposedDates || '').toLowerCase() === dates.toLowerCase()
+        );
+
+        const matchedTpl = matchResourceTemplate(title);
+        const allocatedResourceIds = existing
+          ? existing.allocatedResourceIds || []
+          : matchedTpl
+          ? matchedTpl.resourceIds
+          : ['res-cb-1', 'res-rib-1'];
+
+        let action = 'new';
+        if (existing) {
+          const changed =
+            existing.sessionSlot !== sessionSlot ||
+            Number(existing.expectedBoats) !== expectedBoats;
+          action = changed ? 'update' : 'unchanged';
+        }
+
+        return {
+          action,
+          existingId: existing?.id || null,
+          title,
+          proposedDates: dates,
+          sessionSlot,
+          classAssoc,
+          expectedBoats,
+          raceOfficer,
+          safetyLead,
+          templateMatched: matchedTpl ? matchedTpl.label : 'Standard Default (CB1 + RIB1)',
+          allocatedResourceIds,
+        };
+      });
+
+      setScmPreview({
+        mode: 'fixtures',
+        items,
+        newCount: items.filter((i) => i.action === 'new').length,
+        updateCount: items.filter((i) => i.action === 'update').length,
+        unchangedCount: items.filter((i) => i.action === 'unchanged').length,
+      });
+    } else {
+      // Lean Officials-Only Duty Roster Sync
+      const items = rows.map((r, idx) => {
+        const date = r['date'] || r['dates'] || 'TBC';
+        const session = r['session'] || 'All Day';
+        const eventName = r['event name'] || r['fixture'] || 'Club Duty';
+        const dutyRole = r['duty role'] || r['role'] || 'Duty Official';
+        const volunteerName = r['volunteer name'] || r['name'] || `Official ${idx + 1}`;
+        const email = r['email'] || '';
+
+        const key = `${date}|${session}|${dutyRole}`.toLowerCase();
+        const existing = dutyRosters.find(
+          (d) => `${d.date}|${d.session}|${d.dutyRole}`.toLowerCase() === key
+        );
+
+        let action = 'new';
+        if (existing) {
+          action =
+            existing.volunteerName !== volunteerName || existing.email !== email
+              ? 'update'
+              : 'unchanged';
+        }
+
+        return {
+          action,
+          existingId: existing?.id || null,
+          date,
+          session,
+          eventName,
+          dutyRole,
+          volunteerName,
+          email,
+        };
+      });
+
+      setScmPreview({
+        mode: 'duties',
+        items,
+        newCount: items.filter((i) => i.action === 'new').length,
+        updateCount: items.filter((i) => i.action === 'update').length,
+        unchangedCount: items.filter((i) => i.action === 'unchanged').length,
+      });
+    }
+  };
+
+  const handleCommitScmSync = async () => {
+    if (!scmPreview || scmPreview.error) return;
+
+    if (scmPreview.mode === 'fixtures') {
+      for (const item of scmPreview.items) {
+        if (item.action === 'new') {
+          await addDoc(collection(db, 'rsc_open_events'), {
+            title: item.title,
+            classAssoc: item.classAssoc,
+            organiserName: 'SCM Club Fixture Sync',
+            organiserPosition: 'Club Calendar',
+            contactEmail: '',
+            sourceChannel: 'SCM CSV Sync',
+            memberCoordinator: item.raceOfficer || 'Club Office (Kirsty)',
+            proposedDates: item.proposedDates,
+            sessionSlot: item.sessionSlot,
+            expectedBoats: item.expectedBoats,
+            status: 'Confirmed',
+            calendarState: 'Confirmed via SCM Fixture Sync',
+            gdprPurged: false,
+            allocatedResourceIds: item.allocatedResourceIds,
+            reviews: {
+              initialOpenTeam: 'approved',
+              raceOrganisation: 'approved',
+              facilities: 'approved',
+              coxswains: 'approved',
+              openTeamFinal: 'approved',
+              sailingCommittee: 'approved',
+            },
+            financials: {
+              entryFeePerBoat: 0,
+              barCateringNet: 0,
+              sponsorIncome: 0,
+              safetyFuelCost: 150,
+              raceMgmtCost: 50,
+              adminOverheads: 0,
+              targetSurplus: 0,
+            },
+            notes: `Synced from SCM (${item.templateMatched}). RO: ${item.raceOfficer || 'TBC'} | Safety: ${item.safetyLead || 'TBC'}.`,
+          });
+        } else if (item.action === 'update' && item.existingId) {
+          await updateDoc(doc(db, 'rsc_open_events', item.existingId), {
+            sessionSlot: item.sessionSlot,
+            expectedBoats: item.expectedBoats,
+          });
+        }
+      }
+    } else {
+      for (const item of scmPreview.items) {
+        if (item.action === 'new') {
+          await addDoc(collection(db, 'rsc_duty_rosters'), {
+            date: item.date,
+            session: item.session,
+            eventName: item.eventName,
+            dutyRole: item.dutyRole,
+            volunteerName: item.volunteerName,
+            email: item.email,
+            dutyStatus: 'pending',
+          });
+        } else if (item.action === 'update' && item.existingId) {
+          await updateDoc(doc(db, 'rsc_duty_rosters', item.existingId), {
+            volunteerName: item.volunteerName,
+            email: item.email,
+            eventName: item.eventName,
+          });
+        }
+      }
+    }
+
+    const nowStr = new Date().toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const summaryStr = `${scmPreview.mode.toUpperCase()}: +${scmPreview.newCount} new, ~${scmPreview.updateCount} updated`;
+    await setDoc(
+      doc(db, 'rsc_system_lists', 'scm_bridge_config'),
+      {
+        templates: scmTemplates,
+        lastSyncAt: nowStr,
+        lastSyncSummary: summaryStr,
+      },
+      { merge: true }
+    );
+
+    setScmSyncSuccess(`Sync committed (${summaryStr}) at ${nowStr}`);
+    setScmPreview(null);
+    setScmCsvText('');
+  };
+
+  // --- ONE-CLICK EXPORT RATIFIED EVENTS TO SCM CSV ---
+  const handleExportConfirmedToScmCsv = () => {
+    const confirmed = events.filter((e) => e.status === 'Confirmed');
+    const headers = [
+      'Event Name',
+      'Proposed Dates',
+      'Session',
+      'Class Association',
+      'Expected Boats',
+      'Member Coordinator',
+      'Allocated Resources',
+      'Calendar Status',
+    ];
+
+    const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+
+    const rows = confirmed.map((ev) => {
+      const resNames = resources
+        .filter((r) => (ev.allocatedResourceIds || []).includes(r.id))
+        .map((r) => r.name)
+        .join('; ');
+      return [
+        escapeCsv(ev.title),
+        escapeCsv(ev.proposedDates),
+        escapeCsv(ev.sessionSlot || 'All Day'),
+        escapeCsv(ev.classAssoc),
+        escapeCsv(ev.expectedBoats),
+        escapeCsv(ev.memberCoordinator),
+        escapeCsv(resNames),
+        escapeCsv(ev.calendarState),
+      ].join(',');
+    });
+
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `RSC_Confirmed_Events_For_SCM_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // --- SAVE SCM RESOURCE TEMPLATES ---
+  const handleAddScmTemplate = async (e) => {
+    e.preventDefault();
+    if (!newTplKeyword.trim() || !newTplLabel.trim()) return;
+    const updated = [
+      ...scmTemplates,
+      {
+        id: `scm-tpl-${Date.now()}`,
+        keyword: newTplKeyword.trim(),
+        label: newTplLabel.trim(),
+        resourceIds: newTplResources,
+      },
+    ];
+    setScmTemplates(updated);
+    await setDoc(
+      doc(db, 'rsc_system_lists', 'scm_bridge_config'),
+      { templates: updated },
+      { merge: true }
+    );
+    setNewTplKeyword('');
+    setNewTplLabel('');
+  };
+
+  const handleRemoveScmTemplate = async (tplId) => {
+    const updated = scmTemplates.filter((t) => t.id !== tplId);
+    setScmTemplates(updated);
+    await setDoc(
+      doc(db, 'rsc_system_lists', 'scm_bridge_config'),
+      { templates: updated },
+      { merge: true }
+    );
   };
 
   // --- RESOURCE MATRIX & READINESS MUTATIONS ---
@@ -850,6 +1256,11 @@ export default function App() {
     [resources]
   );
 
+  const confirmedEventsCount = useMemo(
+    () => events.filter((e) => e.status === 'Confirmed').length,
+    [events]
+  );
+
   if (authLoading) {
     return (
       <div className="min-h-screen bg-[#07111F] flex items-center justify-center text-yellow-400 font-semibold">
@@ -867,7 +1278,7 @@ export default function App() {
             <RscFlagEmblem className="w-12 h-11" />
             <div>
               <h1 className="text-lg font-extrabold text-yellow-400">Rutland Sailing Club</h1>
-              <p className="text-xs text-slate-300">Open Events Governance & Resource Portal</p>
+              <p className="text-xs text-slate-300">Open Events Governance &amp; Resource Portal</p>
             </div>
           </div>
 
@@ -942,6 +1353,7 @@ export default function App() {
       icon: Layers,
       badge: unavailableResourcesCount > 0 ? unavailableResourcesCount : undefined,
     },
+    { id: 'scm-sync', label: 'SCM Sync', icon: ArrowLeftRight },
     { id: 'finance', label: 'Break-Even & P&L', icon: PoundSterling },
     { id: 'pool', label: 'DW Coxswain & RO Pool', icon: LifeBuoy, badge: volunteers.length },
     { id: 'request', label: 'Event Form', icon: Plus },
@@ -951,7 +1363,7 @@ export default function App() {
     <div className="min-h-screen bg-[#07111F] text-slate-100 font-sans pb-16">
       {/* TOP HEADER */}
       <header className="sticky top-0 z-40 bg-[#0B192C]/95 backdrop-blur border-b border-slate-800 shadow-lg">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <RscFlagEmblem className="w-12 h-11" />
             <div>
@@ -960,11 +1372,11 @@ export default function App() {
                   Rutland Sailing Club
                 </h1>
                 <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 border border-yellow-400/30">
-                  v1.4.0 • Batch 1
+                  {APP_VERSION}
                 </span>
               </div>
               <p className="text-xs sm:text-sm font-medium text-yellow-200/90">
-                Open Events Governance, Busyness & Resource Matrix
+                Open Events Governance, Busyness Matrix &amp; SCM Bridge
               </p>
             </div>
           </div>
@@ -1014,7 +1426,7 @@ export default function App() {
             mobileMenuOpen ? 'block' : 'hidden md:block'
           }`}
         >
-          <div className="max-w-6xl mx-auto px-4 py-1.5 flex flex-col md:flex-row md:items-center gap-1">
+          <div className="max-w-7xl mx-auto px-4 py-1.5 flex flex-col md:flex-row md:items-center gap-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -1025,13 +1437,13 @@ export default function App() {
                     setActiveTab(item.id);
                     setMobileMenuOpen(false);
                   }}
-                  className={`flex items-center justify-between md:justify-start gap-2 px-3.5 py-2.5 md:py-2 rounded-lg text-sm font-semibold transition-all ${
+                  className={`flex items-center justify-between md:justify-start gap-2 px-3 py-2.5 md:py-2 rounded-lg text-xs lg:text-sm font-semibold transition-all ${
                     isActive
                       ? 'bg-yellow-400 text-slate-950 shadow-sm'
                       : 'text-slate-300 hover:bg-slate-800/80 hover:text-yellow-300'
                   }`}
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-1.5">
                     <Icon className="w-4 h-4" />
                     {item.label}
                   </span>
@@ -1052,7 +1464,7 @@ export default function App() {
       </header>
 
       {/* MAIN CONTENT */}
-      <main className="max-w-6xl mx-auto px-4 pt-6 space-y-6">
+      <main className="max-w-7xl mx-auto px-4 pt-6 space-y-6">
         {dbStatus === 'error' && (
           <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-sm flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
@@ -1071,11 +1483,11 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-white">
-                  Open Event Application & Approval Pipeline
+                  Open Event Application &amp; Approval Pipeline
                 </h2>
                 <p className="text-sm text-slate-400">
-                  Tracks bids from RSC Website, Committee Member, or Redirected SCM Link through
-                  Open Team, Functional Reviews & Sailing Committee.
+                  Tracks bids from RSC Website, Committee Member, Redirected SCM Link &amp; SCM
+                  CSV Sync through Open Team, Functional Reviews &amp; Sailing Committee.
                 </p>
               </div>
               <button
@@ -1151,7 +1563,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Allocated Club Assets Strip (Synced with Busyness Matrix & rsc_event_control) */}
+                    {/* Allocated Club Assets Strip */}
                     <div className="flex flex-wrap items-center justify-between gap-2 bg-[#091426] border border-slate-800/90 rounded-xl px-3.5 py-2.5 text-xs">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-bold text-yellow-400 flex items-center gap-1 mr-1">
@@ -1204,7 +1616,7 @@ export default function App() {
 
                         <div className="space-y-1">
                           <p className="font-bold text-emerald-400 flex items-center gap-1">
-                            <LifeBuoy className="w-3.5 h-3.5" /> Coxswain & Safety Inputs
+                            <LifeBuoy className="w-3.5 h-3.5" /> Coxswain &amp; Safety Inputs
                           </p>
                           <p className="text-slate-300">
                             Bringing RIBs: <strong>{fd.bringRibs || 'TBC'}</strong>
@@ -1216,7 +1628,7 @@ export default function App() {
 
                         <div className="space-y-1">
                           <p className="font-bold text-amber-400 flex items-center gap-1">
-                            <Utensils className="w-3.5 h-3.5" /> Facilities & Member Access
+                            <Utensils className="w-3.5 h-3.5" /> Facilities &amp; Member Access
                           </p>
                           <p className="text-slate-300 truncate" title={fd.eveningDining}>
                             Dining: <strong>{fd.eveningDining || 'TBC'}</strong>
@@ -1240,7 +1652,7 @@ export default function App() {
                             Initial Qualification Check
                           </p>
                           <p className="text-xs text-slate-400 mt-1">
-                            Does event qualify? Reserves provisional calendar dates & boats.
+                            Does event qualify? Reserves provisional calendar dates &amp; boats.
                           </p>
                         </div>
                         <div className="flex items-center gap-2 pt-1">
@@ -1335,7 +1747,7 @@ export default function App() {
                             Submit to Sailing Committee
                           </p>
                           <p className="text-xs text-slate-400 mt-1">
-                            Requires Race Org, Facilities & Coxswain acceptance.
+                            Requires Race Org, Facilities &amp; Coxswain acceptance.
                           </p>
                         </div>
 
@@ -1385,7 +1797,7 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 2: SEPARATE SAILING COMMITTEE SCREEN                            */}
+        {/* TAB 2: SEPARATE SAILING COMMITTEE SCREEN (+ 1-CLICK SCM CSV EXPORT) */}
         {/* =================================================================== */}
         {activeTab === 'committee' && (
           <div className="space-y-6">
@@ -1400,10 +1812,18 @@ export default function App() {
                   </h2>
                   <p className="text-sm text-slate-300 mt-1">
                     Final governance sign-off converts provisional calendar holds into{' '}
-                    <strong className="text-emerald-300">Confirmed Dates & Fleet Holds</strong>.
+                    <strong className="text-emerald-300">Confirmed Dates &amp; Fleet Holds</strong>.
                   </p>
                 </div>
-                <Award className="w-10 h-10 text-yellow-400 shrink-0" />
+                <button
+                  onClick={handleExportConfirmedToScmCsv}
+                  disabled={confirmedEventsCount === 0}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-extrabold text-xs shadow shrink-0"
+                  title="Download CSV formatted for Kirsty to import ratified events into Sail Club Manager"
+                >
+                  <Download className="w-4 h-4" />
+                  Export Ratified Events to SCM CSV ({confirmedEventsCount})
+                </button>
               </div>
             </div>
 
@@ -1516,10 +1936,10 @@ export default function App() {
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-white">
-                  Club Busyness & Resource Allocation Matrix
+                  Club Busyness &amp; Resource Allocation Matrix
                 </h2>
                 <p className="text-sm text-slate-400">
-                  Live view of club boats, RIBs, Race Box & facilities across Confirmed events and
+                  Live view of club boats, RIBs, Race Box &amp; facilities across Confirmed events and
                   Pending/Provisional bids (synced live with <code>rsc_event_control</code>).
                 </p>
               </div>
@@ -1569,7 +1989,7 @@ export default function App() {
                   <thead>
                     <tr className="bg-[#091426] border-b border-slate-800 text-slate-300">
                       <th className="py-3.5 px-4 font-extrabold uppercase tracking-wider min-w-[230px]">
-                        Club Asset & Live Readiness
+                        Club Asset &amp; Live Readiness
                       </th>
                       {matrixEvents.map((ev) => (
                         <th
@@ -1763,7 +2183,7 @@ export default function App() {
               >
                 <option value="On-Water Fleet">On-Water Fleet</option>
                 <option value="Club Training Fleet">Club Training Fleet</option>
-                <option value="Ashore & Facilities">Ashore & Facilities</option>
+                <option value="Ashore & Facilities">Ashore &amp; Facilities</option>
               </select>
               <input
                 placeholder="Lead Role (e.g. Head Coxswain)"
@@ -1782,17 +2202,380 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 4: BREAK-EVEN & P&L CALCULATOR                                  */}
+        {/* TAB 4: SCM SYNC DROPZONE, DIFF/PREVIEW & RESOURCE TEMPLATES         */}
+        {/* =================================================================== */}
+        {activeTab === 'scm-sync' && (
+          <div className="space-y-6">
+            {/* Header & Last Sync Badge */}
+            <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">
+                  Lean Officials-Only Bridge (No General Member Directory Imported)
+                </span>
+                <h2 className="text-xl font-bold text-white mt-0.5">
+                  Sail Club Manager (SCM) Sync Dropzone &amp; Export
+                </h2>
+                <p className="text-sm text-slate-400 mt-1">
+                  Drop Kirsty’s scheduled SCM Fixture or Duty Roster CSV exports to preview changes
+                  before committing, or export ratified events back to SCM.
+                </p>
+              </div>
+
+              <div className="flex flex-col items-start md:items-end gap-2 shrink-0">
+                <div className="px-3 py-1.5 rounded-xl bg-[#091426] border border-slate-700 text-xs text-slate-300">
+                  <strong>Last SCM Sync:</strong>{' '}
+                  {lastScmSync?.lastSyncAt ? (
+                    <span className="text-emerald-400 font-semibold">
+                      {lastScmSync.lastSyncAt} ({lastScmSync.lastSyncSummary})
+                    </span>
+                  ) : (
+                    <span className="text-amber-300">Not run yet</span>
+                  )}
+                </div>
+
+                <button
+                  onClick={handleExportConfirmedToScmCsv}
+                  disabled={confirmedEventsCount === 0}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-extrabold text-xs shadow"
+                >
+                  <Download className="w-4 h-4" />
+                  Export Ratified Events to SCM CSV ({confirmedEventsCount})
+                </button>
+              </div>
+            </div>
+
+            {scmSyncSuccess && (
+              <div className="p-4 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{scmSyncSuccess}</span>
+              </div>
+            )}
+
+            {/* DROPZONE CARD */}
+            <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      setScmSyncMode('fixtures');
+                      setScmPreview(null);
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition ${
+                      scmSyncMode === 'fixtures'
+                        ? 'bg-yellow-400 text-slate-950'
+                        : 'bg-[#091426] text-slate-300 border border-slate-700'
+                    }`}
+                  >
+                    1. SCM Fixture List CSV
+                  </button>
+                  <button
+                    onClick={() => {
+                      setScmSyncMode('duties');
+                      setScmPreview(null);
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition ${
+                      scmSyncMode === 'duties'
+                        ? 'bg-yellow-400 text-slate-950'
+                        : 'bg-[#091426] text-slate-300 border border-slate-700'
+                    }`}
+                  >
+                    2. SCM Upcoming Duty Roster CSV
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sample =
+                      scmSyncMode === 'fixtures'
+                        ? SAMPLE_SCM_FIXTURES_CSV
+                        : SAMPLE_SCM_DUTIES_CSV;
+                    setScmCsvText(sample);
+                    buildScmDiffPreview(sample, scmSyncMode);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-bold"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Load Sample SCM {scmSyncMode === 'fixtures' ? 'Fixtures' : 'Duties'} CSV
+                </button>
+              </div>
+
+              {/* File Picker + Paste Box */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+                <label className="border-2 border-dashed border-slate-700 hover:border-yellow-400/70 rounded-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer bg-[#091426]/60 transition">
+                  <UploadCloud className="w-9 h-9 text-yellow-400 mb-2" />
+                  <span className="text-sm font-bold text-white">
+                    Drop SCM CSV File or Click to Browse
+                  </span>
+                  <span className="text-xs text-slate-400 mt-1">
+                    {scmSyncMode === 'fixtures'
+                      ? 'Expected columns: Event Name, Dates, Session, Class, Expected Boats, Race Officer, Safety Lead'
+                      : 'Expected columns: Date, Session, Event Name, Duty Role, Volunteer Name, Email'}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                <div className="lg:col-span-2 flex flex-col justify-between space-y-2">
+                  <textarea
+                    rows={5}
+                    placeholder="Or paste raw CSV text directly from Kirsty's SCM export..."
+                    value={scmCsvText}
+                    onChange={(e) => setScmCsvText(e.target.value)}
+                    className="w-full flex-1 bg-[#091426] border border-slate-700 rounded-xl p-3 text-xs font-mono text-slate-200"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!scmCsvText.trim()}
+                      onClick={() => buildScmDiffPreview(scmCsvText, scmSyncMode)}
+                      className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-extrabold text-xs flex items-center gap-1.5"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Parse &amp; Preview Diff Before Sync
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* DIFF & PREVIEW SAFETY PANEL */}
+              {scmPreview && (
+                <div className="p-4 rounded-2xl bg-[#091426] border border-yellow-400/40 space-y-4">
+                  {scmPreview.error ? (
+                    <p className="text-xs text-rose-300 font-bold">{scmPreview.error}</p>
+                  ) : (
+                    <>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-extrabold text-yellow-400 uppercase">
+                            Sync Diff Preview:
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold">
+                            + {scmPreview.newCount} New
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold">
+                            ~ {scmPreview.updateCount} Updated
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-400 font-bold">
+                            = {scmPreview.unchangedCount} Unchanged
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => setScmPreview(null)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-bold"
+                          >
+                            Discard
+                          </button>
+                          <button
+                            onClick={handleCommitScmSync}
+                            className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            Confirm &amp; Commit Sync to Firestore
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="border-b border-slate-800 text-slate-400 uppercase text-[11px]">
+                              <th className="py-2 px-3">Action</th>
+                              <th className="py-2 px-3">Date / Session</th>
+                              <th className="py-2 px-3">Event / Fixture</th>
+                              <th className="py-2 px-3">
+                                {scmPreview.mode === 'fixtures'
+                                  ? 'Auto Resource Template Applied'
+                                  : 'Duty Role & Official'}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800/70">
+                            {scmPreview.items.map((row, idx) => (
+                              <tr key={idx}>
+                                <td className="py-2 px-3">
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                                      row.action === 'new'
+                                        ? 'bg-emerald-500/20 text-emerald-300'
+                                        : row.action === 'update'
+                                        ? 'bg-amber-500/20 text-amber-300'
+                                        : 'bg-slate-800 text-slate-400'
+                                    }`}
+                                  >
+                                    {row.action}
+                                  </span>
+                                </td>
+                                <td className="py-2 px-3 text-slate-300">
+                                  {scmPreview.mode === 'fixtures' ? row.proposedDates : row.date} (
+                                  {row.sessionSlot || row.session})
+                                </td>
+                                <td className="py-2 px-3 font-bold text-white">
+                                  {scmPreview.mode === 'fixtures' ? row.title : row.eventName}
+                                </td>
+                                <td className="py-2 px-3 text-sky-300">
+                                  {scmPreview.mode === 'fixtures'
+                                    ? row.templateMatched
+                                    : `${row.dutyRole}: ${row.volunteerName}`}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* SYNCED UPCOMING DUTY ROSTER PREVIEW (FEEDS BATCH 3 EMAIL BUTTONS) */}
+            {dutyRosters.length > 0 && (
+              <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg space-y-3">
+                <h3 className="text-base font-bold text-sky-400">
+                  Synced Upcoming Duty Officials ({dutyRosters.length} Rostered Slots)
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  {dutyRosters.map((d) => (
+                    <div
+                      key={d.id}
+                      className="p-3 rounded-xl bg-[#091426] border border-slate-800 space-y-1"
+                    >
+                      <span className="text-[11px] font-bold text-yellow-400 uppercase block">
+                        {d.date} ({d.session}) • {d.dutyRole}
+                      </span>
+                      <p className="font-bold text-white text-sm">{d.volunteerName}</p>
+                      <p className="text-slate-400">{d.eventName}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* DEFAULT RESOURCE TEMPLATES FOR RECURRING SCM FIXTURES */}
+            <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4">
+              <div>
+                <h3 className="text-base font-bold text-yellow-400">
+                  Default Resource Templates for Recurring SCM Fixtures
+                </h3>
+                <p className="text-xs text-slate-400">
+                  When Kirsty uploads an SCM Fixture CSV, any event matching a keyword below
+                  automatically reserves its default boats and facilities on the Busyness Matrix.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {scmTemplates.map((tpl) => (
+                  <div
+                    key={tpl.id}
+                    className="p-3.5 rounded-xl bg-[#091426] border border-slate-800 flex flex-col justify-between space-y-2 text-xs"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 font-bold">
+                          Keyword: &ldquo;{tpl.keyword}&rdquo;
+                        </span>
+                        <button
+                          onClick={() => handleRemoveScmTemplate(tpl.id)}
+                          className="text-slate-500 hover:text-rose-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <p className="font-bold text-white mt-1.5">{tpl.label}</p>
+                      <div className="flex flex-wrap gap-1 mt-2">
+                        {(tpl.resourceIds || []).map((rid) => {
+                          const rObj = resources.find((r) => r.id === rid);
+                          return (
+                            <span
+                              key={rid}
+                              className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px]"
+                            >
+                              {rObj ? rObj.name : rid}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <form
+                onSubmit={handleAddScmTemplate}
+                className="pt-3 border-t border-slate-800 space-y-3 text-xs"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    required
+                    placeholder="Match Keyword (e.g. Junior Week)"
+                    value={newTplKeyword}
+                    onChange={(e) => setNewTplKeyword(e.target.value)}
+                    className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+                  />
+                  <input
+                    required
+                    placeholder="Template Name (e.g. Junior Week Fleet)"
+                    value={newTplLabel}
+                    onChange={(e) => setNewTplLabel(e.target.value)}
+                    className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold rounded-lg px-4 py-2"
+                  >
+                    + Save Auto-Template Rule
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {resources.map((res) => {
+                    const active = newTplResources.includes(res.id);
+                    return (
+                      <button
+                        type="button"
+                        key={res.id}
+                        onClick={() =>
+                          setNewTplResources(
+                            active
+                              ? newTplResources.filter((id) => id !== res.id)
+                              : [...newTplResources, res.id]
+                          )
+                        }
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                          active
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                            : 'bg-[#091426] text-slate-400 border-slate-700'
+                        }`}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {res.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* =================================================================== */}
+        {/* TAB 5: BREAK-EVEN & P&L CALCULATOR                                  */}
         {/* =================================================================== */}
         {activeTab === 'finance' && selectedEvent && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-white">
-                  Event Financial & Break-Even Model
+                  Event Financial &amp; Break-Even Model
                 </h2>
                 <p className="text-sm text-slate-400">
-                  Live P&L modelling synced to Cloud Firestore.
+                  Live P&amp;L modelling synced to Cloud Firestore.
                 </p>
               </div>
               <select
@@ -1821,7 +2604,7 @@ export default function App() {
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                   <div className="lg:col-span-2 bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 space-y-4">
                     <h3 className="text-base font-bold text-yellow-400">
-                      Revenue & Cost Assumptions ({selectedEvent.expectedBoats} Expected Boats)
+                      Revenue &amp; Cost Assumptions ({selectedEvent.expectedBoats} Expected Boats)
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                       <div>
@@ -1837,7 +2620,7 @@ export default function App() {
                       </div>
                       <div>
                         <label className="block text-xs text-slate-400 mb-1">
-                          Net Bar & Galley Contribution (£)
+                          Net Bar &amp; Galley Contribution (£)
                         </label>
                         <input
                           type="number"
@@ -1859,7 +2642,7 @@ export default function App() {
                       </div>
                       <div>
                         <label className="block text-xs text-slate-400 mb-1">
-                          Safety Boats & Fuel Cost (£)
+                          Safety Boats &amp; Fuel Cost (£)
                         </label>
                         <input
                           type="number"
@@ -1870,7 +2653,7 @@ export default function App() {
                       </div>
                       <div>
                         <label className="block text-xs text-slate-400 mb-1">
-                          Race Management & Marks (£)
+                          Race Management &amp; Marks (£)
                         </label>
                         <input
                           type="number"
@@ -1881,7 +2664,7 @@ export default function App() {
                       </div>
                       <div>
                         <label className="block text-xs text-slate-400 mb-1">
-                          Admin, Trophies & Overheads (£)
+                          Admin, Trophies &amp; Overheads (£)
                         </label>
                         <input
                           type="number"
@@ -1895,7 +2678,7 @@ export default function App() {
 
                   <div className="bg-[#0E1E36] border border-yellow-400/30 rounded-2xl p-5 flex flex-col justify-between space-y-4">
                     <div className="space-y-3">
-                      <h3 className="text-base font-bold text-white">Projected P&L Summary</h3>
+                      <h3 className="text-base font-bold text-white">Projected P&amp;L Summary</h3>
                       <div className="flex justify-between text-sm py-1.5 border-b border-slate-800">
                         <span className="text-slate-400">Entry Fee Revenue</span>
                         <span className="font-semibold text-white">
@@ -1942,17 +2725,17 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 5: DW COXSWAIN & RACE OFFICER POOL                              */}
+        {/* TAB 6: DW COXSWAIN & RACE OFFICER POOL                              */}
         {/* =================================================================== */}
         {activeTab === 'pool' && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-white">
-                  DW Coxswain & Race Officer Pool
+                  DW Coxswain &amp; Race Officer Pool
                 </h2>
                 <p className="text-sm text-slate-400">
-                  UK GDPR Minimised Roster: Stores role, RYA qualification, availability &
+                  UK GDPR Minimised Roster: Stores role, RYA qualification, availability &amp;
                   contact number only.
                 </p>
               </div>
@@ -1988,7 +2771,7 @@ export default function App() {
                   >
                     <option value="DW Coxswain">DW Coxswain</option>
                     <option value="Race Officer">Race Officer</option>
-                    <option value="Both (RO & DW Coxswain)">Both (RO & DW Coxswain)</option>
+                    <option value="Both (RO & DW Coxswain)">Both (RO &amp; DW Coxswain)</option>
                   </select>
                   <input
                     placeholder="Qualification (e.g. RYA Safety Boat)"
@@ -2043,7 +2826,7 @@ export default function App() {
                             <option value="DW Coxswain">DW Coxswain</option>
                             <option value="Race Officer">Race Officer</option>
                             <option value="Both (RO & DW Coxswain)">
-                              Both (RO & DW Coxswain)
+                              Both (RO &amp; DW Coxswain)
                             </option>
                           </select>
                           <input
@@ -2127,7 +2910,7 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 6: FULL RSC WEBSITE OPEN EVENT REQUEST FORM (+ ASSET REQUESTS)  */}
+        {/* TAB 7: FULL RSC WEBSITE OPEN EVENT REQUEST FORM (+ ASSET REQUESTS)  */}
         {/* =================================================================== */}
         {activeTab === 'request' && (
           <div className="max-w-3xl mx-auto bg-[#0E1E36] border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
@@ -2145,7 +2928,7 @@ export default function App() {
                 <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
                 <p className="text-base font-bold text-white">Event Request Logged in Firestore!</p>
                 <p className="text-xs text-slate-300">
-                  Routing to Open Team Initial Review & Busyness Matrix...
+                  Routing to Open Team Initial Review &amp; Busyness Matrix...
                 </p>
               </div>
             ) : (
@@ -2153,7 +2936,7 @@ export default function App() {
                 {/* SECTION A: ORGANISER & CLASS DETAILS */}
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-sky-400">
-                    1. Organiser & Class Details
+                    1. Organiser &amp; Class Details
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
@@ -2218,7 +3001,7 @@ export default function App() {
                 {/* SECTION B: EVENT DATES, FLEET SIZE & MEMBER SPONSOR */}
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-400">
-                    2. Event Dates, Fleet Size & Rutland Member Support
+                    2. Event Dates, Fleet Size &amp; Rutland Member Support
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
@@ -2297,7 +3080,7 @@ export default function App() {
                 {/* INITIAL CLUB BOATS & FACILITIES REQUESTED */}
                 <div className="space-y-2.5 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-400">
-                    Initial Club Boats & Facilities Requested (Feeds Busyness Matrix)
+                    Initial Club Boats &amp; Facilities Requested (Feeds Busyness Matrix)
                   </h3>
                   <div className="flex flex-wrap gap-2">
                     {resources.map((res) => {
@@ -2324,7 +3107,7 @@ export default function App() {
                 {/* SECTION C: RACE MANAGEMENT, RIBS & VOLUNTEERS */}
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                    3. Race Organisation & On-Water Support
+                    3. Race Organisation &amp; On-Water Support
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
@@ -2414,7 +3197,7 @@ export default function App() {
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Collect Entries & Registration?
+                        Collect Entries &amp; Registration?
                       </label>
                       <select
                         value={requestForm.handleEntriesRegistration}
@@ -2489,7 +3272,7 @@ export default function App() {
                 {/* SECTION D: CATERING, ACCOMMODATION & SUBMISSION CHANNEL */}
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                    4. Catering, Accommodation & Intake Channel
+                    4. Catering, Accommodation &amp; Intake Channel
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
@@ -2561,7 +3344,7 @@ export default function App() {
                         className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
                       >
                         <option value="Redirected SCM Request Link">
-                          Redirected SCM "Request Event" Link
+                          Redirected SCM &quot;Request Event&quot; Link
                         </option>
                         <option value="RSC Website">Request for Open Event — via RSC Website</option>
                         <option value="Committee Member">
@@ -2603,7 +3386,7 @@ export default function App() {
                 <div className="p-3.5 rounded-xl bg-[#091426] border border-slate-700/80 space-y-2">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-400">
                     <ShieldCheck className="w-4 h-4" />
-                    <span>UK GDPR & Rutland Sailing Club Data Privacy Notice</span>
+                    <span>UK GDPR &amp; Rutland Sailing Club Data Privacy Notice</span>
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed">
                     Personal contact details submitted in this form are processed by Rutland Sailing
