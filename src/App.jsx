@@ -1,12 +1,12 @@
 /**
  * ============================================================================
- * APP:     rsc_event_management (App 1 — Governance, Pipeline, Matrix & SCM Sync)
- * VERSION: v1.5.0 (Batch 2 — SCM CSV Sync Dropzone, Diff/Preview, Templates & Export)
+ * APP:     rsc_event_management (App 1 — Governance, Pipeline, Matrix, SCM Sync & Role Permissions)
+ * VERSION: v1.6.0 (Batch 3 — Tier 1 Role-Scoped Button Permissions & UTF-8 CSV Fix)
  * UPDATED: 6 December 2026
  * DB:      rsc-events-database (Collections: rsc_open_events, rsc_resources, rsc_volunteer_pool, rsc_duty_rosters, rsc_system_lists)
  * ============================================================================
  */
-const APP_VERSION = 'v1.5.0 • Batch 2';
+const APP_VERSION = 'v1.6.0 • Batch 3';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -51,10 +51,22 @@ import {
   RefreshCw,
   FileSpreadsheet,
   ArrowLeftRight,
+  UserCheck,
 } from 'lucide-react';
 
 // Shared Committee Access PIN
 const CLUB_ACCESS_PIN = 'RSC2027';
+
+// Tier 1 Role Profiles
+const TIER1_ROLES = [
+  { id: 'admin', label: 'Admin / Club Office (Kirsty)', badge: 'Full Control + SCM Sync' },
+  { id: 'open-team', label: 'Open Events Subcommittee', badge: 'Stage 1 & Stage 3 Sign-Off' },
+  { id: 'race-org', label: 'Race Organisation Lead', badge: 'Stage 2 Race Org Sign-Off' },
+  { id: 'coxswains', label: 'Coxswain Leader / Bosun', badge: 'Stage 2 Coxswains + Fleet Status' },
+  { id: 'facilities', label: 'Facilities & Galley Lead', badge: 'Stage 2 Facilities + Site Status' },
+  { id: 'committee', label: 'Full Sailing Committee', badge: 'Final Calendar Ratification' },
+  { id: 'observer', label: 'Observer / Read-Only', badge: 'View Only' },
+];
 
 // --- BRAND EMBLEM: RUTLAND SAILING CLUB BURGEE ---
 function RscFlagEmblem({ className = 'w-11 h-11' }) {
@@ -110,7 +122,7 @@ function RscFlagEmblem({ className = 'w-11 h-11' }) {
   );
 }
 
-// --- DEFAULT CLUB RESOURCES (SHARED WITH rsc_event_control IN rsc_resources) ---
+// --- DEFAULT CLUB RESOURCES ---
 const DEFAULT_CLUB_RESOURCES = [
   {
     id: 'res-cb-1',
@@ -219,7 +231,7 @@ const SAMPLE_SCM_DUTIES_CSV = `Date,Session,Event Name,Duty Role,Volunteer Name,
 04 Apr 2027,AM,Sunday Club Racing — Spring Series R1,Lead Coxswain,Mark Henderson,m.henderson@example.org
 04 Apr 2027,All Day,RYA Adult Level 2 Training Course,Senior Instructor,Pauline Mercer,p.mercer@example.org`;
 
-// --- SIMPLE CSV PARSER (HANDLES QUOTED COMMAS) ---
+// --- SIMPLE CSV PARSER ---
 function parseCsvRows(rawText) {
   const lines = rawText
     .split(/\r?\n/)
@@ -463,11 +475,14 @@ const STATUS_BADGES = {
 };
 
 export default function App() {
-  // Auth & GDPR PIN Gate State
+  // Auth, GDPR PIN & Tier 1 Role State
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
+  const [activeRole, setActiveRole] = useState(
+    () => localStorage.getItem('rsc_tier1_role') || 'admin'
+  );
 
   // App State
   const [activeTab, setActiveTab] = useState('pipeline');
@@ -482,8 +497,8 @@ export default function App() {
   const [dbError, setDbError] = useState('');
   const [selectedEventId, setSelectedEventId] = useState(null);
 
-  // SCM Sync Dropzone State (Batch 2)
-  const [scmSyncMode, setScmSyncMode] = useState('fixtures'); // fixtures | duties
+  // SCM Sync Dropzone State
+  const [scmSyncMode, setScmSyncMode] = useState('fixtures');
   const [scmCsvText, setScmCsvText] = useState('');
   const [scmPreview, setScmPreview] = useState(null);
   const [scmSyncSuccess, setScmSyncSuccess] = useState('');
@@ -492,7 +507,7 @@ export default function App() {
   const [newTplResources, setNewTplResources] = useState(['res-cb-1', 'res-rib-1']);
 
   // Resource Matrix Filter & Add Asset State
-  const [matrixFilter, setMatrixFilter] = useState('all'); // all | active | confirmed
+  const [matrixFilter, setMatrixFilter] = useState('all');
   const [newResName, setNewResName] = useState('');
   const [newResCategory, setNewResCategory] = useState('On-Water Fleet');
   const [newResOwner, setNewResOwner] = useState('Head Coxswain');
@@ -511,7 +526,7 @@ export default function App() {
   });
   const [showAddVol, setShowAddVol] = useState(false);
 
-  // Exact RSC Website Open Event Request Form State (+ Initial Resource Selection)
+  // Event Request Form State
   const [requestForm, setRequestForm] = useState({
     organiserName: '',
     contactEmail: '',
@@ -541,6 +556,33 @@ export default function App() {
     gdprAccepted: false,
   });
   const [requestSubmitted, setRequestSubmitted] = useState(false);
+
+  // Persist Role Selection
+  const handleSelectRole = (roleId) => {
+    setActiveRole(roleId);
+    localStorage.setItem('rsc_tier1_role', roleId);
+  };
+
+  // --- TIER 1 ROLE PERMISSION MATRIX ---
+  const can = useMemo(() => {
+    const isAdmin = activeRole === 'admin';
+    return {
+      stage1OpenTeam: isAdmin || activeRole === 'open-team',
+      stage2RaceOrg: isAdmin || activeRole === 'race-org',
+      stage2Facilities: isAdmin || activeRole === 'facilities',
+      stage2Coxswains: isAdmin || activeRole === 'coxswains',
+      stage3OpenTeamFinal: isAdmin || activeRole === 'open-team',
+      stage4SailingCommittee: isAdmin || activeRole === 'committee',
+      manageResources:
+        isAdmin ||
+        activeRole === 'coxswains' ||
+        activeRole === 'facilities' ||
+        activeRole === 'open-team',
+      manageScmSync: isAdmin || activeRole === 'open-team',
+      managePool: isAdmin || activeRole === 'coxswains' || activeRole === 'race-org',
+      gdprPurge: isAdmin || activeRole === 'open-team',
+    };
+  }, [activeRole]);
 
   // --- MONITOR FIREBASE AUTH STATE ---
   useEffect(() => {
@@ -672,7 +714,7 @@ export default function App() {
     setVolunteers([]);
   };
 
-  // --- BATCH 2: SCM CSV DROPZONE PARSE, DIFF/PREVIEW & COMMIT ---
+  // --- SCM CSV DROPZONE PARSE, DIFF/PREVIEW & COMMIT ---
   const matchResourceTemplate = (eventTitle) => {
     const lower = (eventTitle || '').toLowerCase();
     const matched = scmTemplates.find((tpl) => lower.includes(tpl.keyword.toLowerCase()));
@@ -695,7 +737,9 @@ export default function App() {
     setScmSyncSuccess('');
     const rows = parseCsvRows(rawText);
     if (rows.length === 0) {
-      setScmPreview({ error: 'No valid CSV data rows detected. Ensure header row + at least 1 data row.' });
+      setScmPreview({
+        error: 'No valid CSV data rows detected. Ensure header row + at least 1 data row.',
+      });
       return;
     }
 
@@ -753,7 +797,6 @@ export default function App() {
         unchangedCount: items.filter((i) => i.action === 'unchanged').length,
       });
     } else {
-      // Lean Officials-Only Duty Roster Sync
       const items = rows.map((r, idx) => {
         const date = r['date'] || r['dates'] || 'TBC';
         const session = r['session'] || 'All Day';
@@ -798,7 +841,7 @@ export default function App() {
   };
 
   const handleCommitScmSync = async () => {
-    if (!scmPreview || scmPreview.error) return;
+    if (!scmPreview || scmPreview.error || !can.manageScmSync) return;
 
     if (scmPreview.mode === 'fixtures') {
       for (const item of scmPreview.items) {
@@ -835,7 +878,9 @@ export default function App() {
               adminOverheads: 0,
               targetSurplus: 0,
             },
-            notes: `Synced from SCM (${item.templateMatched}). RO: ${item.raceOfficer || 'TBC'} | Safety: ${item.safetyLead || 'TBC'}.`,
+            notes: `Synced from SCM (${item.templateMatched}). RO: ${
+              item.raceOfficer || 'TBC'
+            } | Safety: ${item.safetyLead || 'TBC'}.`,
           });
         } else if (item.action === 'update' && item.existingId) {
           await updateDoc(doc(db, 'rsc_open_events', item.existingId), {
@@ -847,6 +892,7 @@ export default function App() {
     } else {
       for (const item of scmPreview.items) {
         if (item.action === 'new') {
+          const token = Math.random().toString(36).substring(2, 10).toUpperCase();
           await addDoc(collection(db, 'rsc_duty_rosters'), {
             date: item.date,
             session: item.session,
@@ -855,6 +901,7 @@ export default function App() {
             volunteerName: item.volunteerName,
             email: item.email,
             dutyStatus: 'pending',
+            actionToken: token,
           });
         } else if (item.action === 'update' && item.existingId) {
           await updateDoc(doc(db, 'rsc_duty_rosters', item.existingId), {
@@ -873,7 +920,9 @@ export default function App() {
       hour: '2-digit',
       minute: '2-digit',
     });
-    const summaryStr = `${scmPreview.mode.toUpperCase()}: +${scmPreview.newCount} new, ~${scmPreview.updateCount} updated`;
+    const summaryStr = `${scmPreview.mode.toUpperCase()}: +${scmPreview.newCount} new, ~${
+      scmPreview.updateCount
+    } updated`;
     await setDoc(
       doc(db, 'rsc_system_lists', 'scm_bridge_config'),
       {
@@ -889,7 +938,7 @@ export default function App() {
     setScmCsvText('');
   };
 
-  // --- ONE-CLICK EXPORT RATIFIED EVENTS TO SCM CSV ---
+  // --- ONE-CLICK EXPORT RATIFIED EVENTS TO SCM CSV (WITH UTF-8 BOM FOR EXCEL) ---
   const handleExportConfirmedToScmCsv = () => {
     const confirmed = events.filter((e) => e.status === 'Confirmed');
     const headers = [
@@ -922,12 +971,16 @@ export default function App() {
       ].join(',');
     });
 
-    const csvContent = [headers.join(','), ...rows].join('\n');
+    // Prepend UTF-8 BOM (\uFEFF) so Excel opens em-dashes and £ signs cleanly
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `RSC_Confirmed_Events_For_SCM_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute(
+      'download',
+      `RSC_Confirmed_Events_For_SCM_${new Date().toISOString().slice(0, 10)}.csv`
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -937,7 +990,7 @@ export default function App() {
   // --- SAVE SCM RESOURCE TEMPLATES ---
   const handleAddScmTemplate = async (e) => {
     e.preventDefault();
-    if (!newTplKeyword.trim() || !newTplLabel.trim()) return;
+    if (!newTplKeyword.trim() || !newTplLabel.trim() || !can.manageScmSync) return;
     const updated = [
       ...scmTemplates,
       {
@@ -958,6 +1011,7 @@ export default function App() {
   };
 
   const handleRemoveScmTemplate = async (tplId) => {
+    if (!can.manageScmSync) return;
     const updated = scmTemplates.filter((t) => t.id !== tplId);
     setScmTemplates(updated);
     await setDoc(
@@ -969,6 +1023,7 @@ export default function App() {
 
   // --- RESOURCE MATRIX & READINESS MUTATIONS ---
   const handleToggleAllocation = async (eventObj, resourceId) => {
+    if (!can.manageResources) return;
     const existing = eventObj.allocatedResourceIds || [];
     const updated = existing.includes(resourceId)
       ? existing.filter((id) => id !== resourceId)
@@ -979,10 +1034,12 @@ export default function App() {
   };
 
   const handleSetResourceStatus = async (resourceId, nextStatus) => {
+    if (!can.manageResources) return;
     await updateDoc(doc(db, 'rsc_resources', resourceId), { status: nextStatus });
   };
 
   const handleSaveResourceNote = async (resourceId) => {
+    if (!can.manageResources) return;
     await updateDoc(doc(db, 'rsc_resources', resourceId), { note: noteDraft.trim() });
     setEditingNoteId(null);
     setNoteDraft('');
@@ -990,7 +1047,7 @@ export default function App() {
 
   const handleAddResource = async (e) => {
     e.preventDefault();
-    if (!newResName.trim()) return;
+    if (!newResName.trim() || !can.manageResources) return;
     const id = `res-${Date.now()}`;
     await setDoc(doc(db, 'rsc_resources', id), {
       id,
@@ -1004,11 +1061,19 @@ export default function App() {
   };
 
   const handleDeleteResource = async (resourceId) => {
+    if (!can.manageResources) return;
     await deleteDoc(doc(db, 'rsc_resources', resourceId));
   };
 
-  // --- WORKFLOW GATE UPDATER ---
+  // --- WORKFLOW GATE UPDATER (TIER 1 ROLE-SCOPED) ---
   const handleGateUpdate = async (eventObj, gateKey, decision) => {
+    if (gateKey === 'initialOpenTeam' && !can.stage1OpenTeam) return;
+    if (gateKey === 'raceOrganisation' && !can.stage2RaceOrg) return;
+    if (gateKey === 'facilities' && !can.stage2Facilities) return;
+    if (gateKey === 'coxswains' && !can.stage2Coxswains) return;
+    if (gateKey === 'openTeamFinal' && !can.stage3OpenTeamFinal) return;
+    if (gateKey === 'sailingCommittee' && !can.stage4SailingCommittee) return;
+
     const updatedReviews = {
       ...eventObj.reviews,
       [gateKey]: decision,
@@ -1071,6 +1136,7 @@ export default function App() {
 
   // --- UK GDPR DATA MINIMISATION / PURGE HANDLER ---
   const handleGdprPurgeContact = async (eventId) => {
+    if (!can.gdprPurge) return;
     await updateDoc(doc(db, 'rsc_open_events', eventId), {
       organiserName: '[REDACTED — UK GDPR]',
       contactEmail: '[REDACTED — UK GDPR Retention Purge]',
@@ -1081,7 +1147,7 @@ export default function App() {
   // --- VOLUNTEER POOL CRUD HANDLERS ---
   const handleSaveNewVolunteer = async (e) => {
     e.preventDefault();
-    if (!volForm.name.trim()) return;
+    if (!volForm.name.trim() || !can.managePool) return;
     await addDoc(collection(db, 'rsc_volunteer_pool'), {
       ...volForm,
       gdprConsent: true,
@@ -1110,11 +1176,13 @@ export default function App() {
   };
 
   const handleUpdateVolunteer = async (id) => {
+    if (!can.managePool) return;
     await updateDoc(doc(db, 'rsc_volunteer_pool', id), volForm);
     setEditingVolId(null);
   };
 
   const handleDeleteVolunteer = async (id) => {
+    if (!can.managePool) return;
     await deleteDoc(doc(db, 'rsc_volunteer_pool', id));
   };
 
@@ -1269,7 +1337,7 @@ export default function App() {
     );
   }
 
-  // --- UK GDPR COMMITTEE PIN GATE ---
+  // --- UK GDPR COMMITTEE PIN + TIER 1 ROLE GATE ---
   if (!user) {
     return (
       <div className="min-h-screen bg-[#07111F] text-slate-100 flex items-center justify-center p-4">
@@ -1285,15 +1353,32 @@ export default function App() {
           <div className="p-3.5 rounded-xl bg-[#091426] border border-slate-800 space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-bold text-emerald-400">
               <ShieldCheck className="w-4 h-4" />
-              <span>UK GDPR Protected Committee Access</span>
+              <span>UK GDPR &amp; Tier 1 Role-Scoped Access</span>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              This portal contains volunteer contact details, resource allocations, and event
-              governance records. Enter the RSC Committee PIN to unlock live database sync.
+              Select your committee role and enter the RSC Committee PIN. All leads can view the
+              full picture while sign-off buttons are scoped to your role.
             </p>
           </div>
 
           <form onSubmit={handlePinUnlock} className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Your Committee Role (Tier 1 Scope)
+              </label>
+              <select
+                value={activeRole}
+                onChange={(e) => handleSelectRole(e.target.value)}
+                className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white text-xs font-semibold"
+              >
+                {TIER1_ROLES.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label} — {r.badge}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
                 Committee Access PIN
@@ -1382,6 +1467,23 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Tier 1 Active Role Selector Pill */}
+            <div className="hidden md:flex items-center gap-1.5 bg-[#091426] border border-slate-700 rounded-xl px-2.5 py-1 text-xs">
+              <UserCheck className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+              <select
+                value={activeRole}
+                onChange={(e) => handleSelectRole(e.target.value)}
+                className="bg-transparent text-slate-200 font-bold focus:outline-none cursor-pointer"
+                title="Switch Tier 1 Role Permission Scope"
+              >
+                {TIER1_ROLES.map((r) => (
+                  <option key={r.id} value={r.id} className="bg-[#0E1E36] text-white">
+                    Role: {r.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
                 dbStatus === 'live'
@@ -1426,39 +1528,56 @@ export default function App() {
             mobileMenuOpen ? 'block' : 'hidden md:block'
           }`}
         >
-          <div className="max-w-7xl mx-auto px-4 py-1.5 flex flex-col md:flex-row md:items-center gap-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`flex items-center justify-between md:justify-start gap-2 px-3 py-2.5 md:py-2 rounded-lg text-xs lg:text-sm font-semibold transition-all ${
-                    isActive
-                      ? 'bg-yellow-400 text-slate-950 shadow-sm'
-                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-yellow-300'
-                  }`}
-                >
-                  <span className="flex items-center gap-1.5">
-                    <Icon className="w-4 h-4" />
-                    {item.label}
-                  </span>
-                  {typeof item.badge === 'number' && (
-                    <span
-                      className={`text-xs px-1.5 py-0.5 rounded-full font-bold ${
-                        isActive ? 'bg-slate-950 text-yellow-400' : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {item.badge}
+          <div className="max-w-7xl mx-auto px-4 py-1.5 flex flex-col md:flex-row md:items-center justify-between gap-1">
+            <div className="flex flex-col md:flex-row md:items-center gap-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`flex items-center justify-between md:justify-start gap-2 px-3 py-2.5 md:py-2 rounded-lg text-xs lg:text-sm font-semibold transition-all ${
+                      isActive
+                        ? 'bg-yellow-400 text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-yellow-300'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Icon className="w-4 h-4" />
+                      {item.label}
                     </span>
-                  )}
-                </button>
-              );
-            })}
+                    {typeof item.badge === 'number' && (
+                      <span
+                        className={`text-xs px-1.5 py-0.5 rounded-full font-bold ${
+                          isActive ? 'bg-slate-950 text-yellow-400' : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Mobile Role Switcher */}
+            <div className="md:hidden pt-1 pb-2">
+              <select
+                value={activeRole}
+                onChange={(e) => handleSelectRole(e.target.value)}
+                className="w-full bg-[#0E1E36] border border-slate-700 rounded-lg px-3 py-2 text-xs font-bold text-yellow-300"
+              >
+                {TIER1_ROLES.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    Role: {r.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </nav>
       </header>
@@ -1476,7 +1595,7 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 1: OPEN EVENT APPROVAL PIPELINE                                 */}
+        {/* TAB 1: OPEN EVENT APPROVAL PIPELINE (TIER 1 ROLE-SCOPED BUTTONS)    */}
         {/* =================================================================== */}
         {activeTab === 'pipeline' && (
           <div className="space-y-6">
@@ -1486,8 +1605,11 @@ export default function App() {
                   Open Event Application &amp; Approval Pipeline
                 </h2>
                 <p className="text-sm text-slate-400">
-                  Tracks bids from RSC Website, Committee Member, Redirected SCM Link &amp; SCM
-                  CSV Sync through Open Team, Functional Reviews &amp; Sailing Committee.
+                  Interactive sign-off buttons are scoped to your active Tier 1 role (
+                  <strong className="text-yellow-300">
+                    {TIER1_ROLES.find((r) => r.id === activeRole)?.label}
+                  </strong>
+                  ).
                 </p>
               </div>
               <button
@@ -1593,7 +1715,7 @@ export default function App() {
                         onClick={() => setActiveTab('resources')}
                         className="text-yellow-400 hover:underline font-bold"
                       >
-                        Edit in Busyness Matrix →
+                        View Busyness Matrix →
                       </button>
                     </div>
 
@@ -1641,7 +1763,7 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* 4-Stage Process */}
+                    {/* 4-Stage Process with Tier 1 Button Controls */}
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                       <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3">
                         <div>
@@ -1652,13 +1774,19 @@ export default function App() {
                             Initial Qualification Check
                           </p>
                           <p className="text-xs text-slate-400 mt-1">
-                            Does event qualify? Reserves provisional calendar dates &amp; boats.
+                            Scoped to: <strong>Open Team / Admin</strong>
                           </p>
                         </div>
                         <div className="flex items-center gap-2 pt-1">
                           <button
+                            disabled={!can.stage1OpenTeam}
                             onClick={() => handleGateUpdate(evt, 'initialOpenTeam', 'approved')}
-                            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold border transition ${
+                            title={
+                              can.stage1OpenTeam
+                                ? 'Approve Stage 1'
+                                : 'Locked — Switch role to Open Team or Admin'
+                            }
+                            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold border transition disabled:opacity-40 disabled:cursor-not-allowed ${
                               r.initialOpenTeam === 'approved'
                                 ? 'bg-emerald-500 text-slate-950 border-emerald-400'
                                 : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-emerald-400'
@@ -1667,8 +1795,9 @@ export default function App() {
                             Yes (Reserve)
                           </button>
                           <button
+                            disabled={!can.stage1OpenTeam}
                             onClick={() => handleGateUpdate(evt, 'initialOpenTeam', 'rejected')}
-                            className={`py-1.5 px-2.5 rounded-lg text-xs font-bold border transition ${
+                            className={`py-1.5 px-2.5 rounded-lg text-xs font-bold border transition disabled:opacity-40 disabled:cursor-not-allowed ${
                               r.initialOpenTeam === 'rejected'
                                 ? 'bg-rose-500 text-white border-rose-400'
                                 : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-rose-400'
@@ -1682,7 +1811,7 @@ export default function App() {
                       <div className="md:col-span-2 bg-[#091426] border border-slate-800 rounded-xl p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
-                            Stage 2 • Parallel Functional Reviews
+                            Stage 2 • Parallel Functional Reviews (Role-Scoped)
                           </span>
                           {functionalDone && (
                             <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
@@ -1693,26 +1822,50 @@ export default function App() {
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           {[
-                            { key: 'raceOrganisation', label: 'Race Organisation', icon: Flag },
-                            { key: 'facilities', label: 'Facilities', icon: Building2 },
-                            { key: 'coxswains', label: 'Coxswains', icon: LifeBuoy },
+                            {
+                              key: 'raceOrganisation',
+                              label: 'Race Organisation',
+                              icon: Flag,
+                              allowed: can.stage2RaceOrg,
+                            },
+                            {
+                              key: 'facilities',
+                              label: 'Facilities',
+                              icon: Building2,
+                              allowed: can.stage2Facilities,
+                            },
+                            {
+                              key: 'coxswains',
+                              label: 'Coxswains',
+                              icon: LifeBuoy,
+                              allowed: can.stage2Coxswains,
+                            },
                           ].map((fn) => {
                             const FnIcon = fn.icon;
                             const val = r[fn.key] || 'pending';
+                            const isEnabled = r.initialOpenTeam === 'approved' && fn.allowed;
                             return (
                               <div
                                 key={fn.key}
                                 className="p-2.5 rounded-lg bg-[#0E1E36] border border-slate-800/90 flex flex-col justify-between gap-2"
                               >
-                                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                                  <FnIcon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                                  <span>{fn.label}</span>
+                                <div className="flex items-center justify-between gap-1 text-xs font-semibold text-slate-200">
+                                  <span className="flex items-center gap-1.5">
+                                    <FnIcon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                                    <span>{fn.label}</span>
+                                  </span>
+                                  {!fn.allowed && (
+                                    <Lock
+                                      className="w-3 h-3 text-slate-500 shrink-0"
+                                      title={`Scoped to ${fn.label} Lead`}
+                                    />
+                                  )}
                                 </div>
                                 <div className="flex gap-1.5">
                                   <button
-                                    disabled={r.initialOpenTeam !== 'approved'}
+                                    disabled={!isEnabled}
                                     onClick={() => handleGateUpdate(evt, fn.key, 'approved')}
-                                    className={`flex-1 py-1 rounded text-[11px] font-bold border disabled:opacity-40 ${
+                                    className={`flex-1 py-1 rounded text-[11px] font-bold border disabled:opacity-35 disabled:cursor-not-allowed ${
                                       val === 'approved'
                                         ? 'bg-emerald-500 text-slate-950 border-emerald-400'
                                         : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-emerald-400'
@@ -1721,9 +1874,9 @@ export default function App() {
                                     Accept
                                   </button>
                                   <button
-                                    disabled={r.initialOpenTeam !== 'approved'}
+                                    disabled={!isEnabled}
                                     onClick={() => handleGateUpdate(evt, fn.key, 'rejected')}
-                                    className={`px-2 py-1 rounded text-[11px] font-bold border disabled:opacity-40 ${
+                                    className={`px-2 py-1 rounded text-[11px] font-bold border disabled:opacity-35 disabled:cursor-not-allowed ${
                                       val === 'rejected'
                                         ? 'bg-rose-500 text-white border-rose-400'
                                         : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-rose-400'
@@ -1747,7 +1900,7 @@ export default function App() {
                             Submit to Sailing Committee
                           </p>
                           <p className="text-xs text-slate-400 mt-1">
-                            Requires Race Org, Facilities &amp; Coxswain acceptance.
+                            Scoped to: <strong>Open Team / Admin</strong>
                           </p>
                         </div>
 
@@ -1757,9 +1910,9 @@ export default function App() {
                           </div>
                         ) : (
                           <button
-                            disabled={!functionalDone}
+                            disabled={!functionalDone || !can.stage3OpenTeamFinal}
                             onClick={() => handleGateUpdate(evt, 'openTeamFinal', 'approved')}
-                            className="w-full py-1.5 px-2.5 rounded-lg text-xs font-bold bg-yellow-400 text-slate-950 hover:bg-yellow-300 disabled:bg-slate-800 disabled:text-slate-500 transition"
+                            className="w-full py-1.5 px-2.5 rounded-lg text-xs font-bold bg-yellow-400 text-slate-950 hover:bg-yellow-300 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition"
                           >
                             {evt.status === 'Sailing Committee Review'
                               ? 'Queued for Committee →'
@@ -1778,7 +1931,7 @@ export default function App() {
                         <div />
                       )}
 
-                      {!evt.gdprPurged && evt.contactEmail && (
+                      {!evt.gdprPurged && evt.contactEmail && can.gdprPurge && (
                         <button
                           onClick={() => handleGdprPurgeContact(evt.id)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700 shrink-0"
@@ -1811,15 +1964,15 @@ export default function App() {
                     Events Presented to Full Sailing Committee
                   </h2>
                   <p className="text-sm text-slate-300 mt-1">
-                    Final governance sign-off converts provisional calendar holds into{' '}
-                    <strong className="text-emerald-300">Confirmed Dates &amp; Fleet Holds</strong>.
+                    Ratification buttons are scoped to{' '}
+                    <strong className="text-yellow-300">Full Sailing Committee / Admin</strong>.
                   </p>
                 </div>
                 <button
                   onClick={handleExportConfirmedToScmCsv}
                   disabled={confirmedEventsCount === 0}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-extrabold text-xs shadow shrink-0"
-                  title="Download CSV formatted for Kirsty to import ratified events into Sail Club Manager"
+                  title="Download UTF-8 CSV formatted for Kirsty to import ratified events into Sail Club Manager"
                 >
                   <Download className="w-4 h-4" />
                   Export Ratified Events to SCM CSV ({confirmedEventsCount})
@@ -1899,8 +2052,9 @@ export default function App() {
 
                       <div className="pt-2 border-t border-slate-800 flex items-center gap-3">
                         <button
+                          disabled={!can.stage4SailingCommittee}
                           onClick={() => handleGateUpdate(evt, 'sailingCommittee', 'approved')}
-                          className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+                          className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed ${
                             isConfirmed
                               ? 'bg-emerald-500 text-slate-950'
                               : 'bg-yellow-400 hover:bg-yellow-300 text-slate-950 shadow'
@@ -1913,8 +2067,9 @@ export default function App() {
                         </button>
                         {!isConfirmed && (
                           <button
+                            disabled={!can.stage4SailingCommittee}
                             onClick={() => handleGateUpdate(evt, 'sailingCommittee', 'rejected')}
-                            className="py-2.5 px-3 rounded-xl text-xs font-bold bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 transition"
+                            className="py-2.5 px-3 rounded-xl text-xs font-bold bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 transition disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             Decline
                           </button>
@@ -1929,7 +2084,7 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 3: CLUB BUSYNESS & RESOURCE ALLOCATION MATRIX (BATCH 1)         */}
+        {/* TAB 3: CLUB BUSYNESS & RESOURCE ALLOCATION MATRIX                   */}
         {/* =================================================================== */}
         {activeTab === 'resources' && (
           <div className="space-y-6">
@@ -1979,7 +2134,11 @@ export default function App() {
                 <span className="w-3 h-3 rounded bg-rose-500/40 border border-rose-500 inline-block" />{' '}
                 Asset Restricted / Out of Service
               </span>
-              <span className="text-slate-400">• Tap any cell to toggle asset allocation</span>
+              {can.manageResources ? (
+                <span className="text-slate-400">• Tap any cell to toggle asset allocation</span>
+              ) : (
+                <span className="text-amber-300">• Read-only for current role</span>
+              )}
             </div>
 
             {/* Interactive Resource Matrix Table */}
@@ -2024,13 +2183,15 @@ export default function App() {
                               </span>
                               <span className="font-bold text-slate-100 text-xs">{res.name}</span>
                             </div>
-                            <button
-                              onClick={() => handleDeleteResource(res.id)}
-                              className="text-slate-600 hover:text-rose-400 p-0.5"
-                              title="Remove Resource"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {can.manageResources && (
+                              <button
+                                onClick={() => handleDeleteResource(res.id)}
+                                className="text-slate-600 hover:text-rose-400 p-0.5"
+                                title="Remove Resource"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
 
                           {/* Quick Bosun / Facilities Status Toggle */}
@@ -2050,8 +2211,9 @@ export default function App() {
                             ].map((st) => (
                               <button
                                 key={st.id}
+                                disabled={!can.manageResources}
                                 onClick={() => handleSetResourceStatus(res.id, st.id)}
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold border transition ${
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold border transition disabled:cursor-not-allowed ${
                                   res.status === st.id
                                     ? `${st.active} border-transparent`
                                     : 'bg-[#091426] text-slate-400 border-slate-800 hover:text-white'
@@ -2062,7 +2224,7 @@ export default function App() {
                             ))}
                           </div>
 
-                          {editingNoteId === res.id ? (
+                          {editingNoteId === res.id && can.manageResources ? (
                             <div className="flex gap-1 mt-1.5">
                               <input
                                 value={noteDraft}
@@ -2079,6 +2241,7 @@ export default function App() {
                           ) : (
                             <p
                               onClick={() => {
+                                if (!can.manageResources) return;
                                 setEditingNoteId(res.id);
                                 setNoteDraft(res.note || '');
                               }}
@@ -2098,7 +2261,9 @@ export default function App() {
                             <td
                               key={ev.id}
                               onClick={() => handleToggleAllocation(ev, res.id)}
-                              className="py-3 px-3 text-center border-l border-slate-800/80 cursor-pointer select-none"
+                              className={`py-3 px-3 text-center border-l border-slate-800/80 select-none ${
+                                can.manageResources ? 'cursor-pointer' : 'cursor-default'
+                              }`}
                             >
                               {isAllocated ? (
                                 <div
@@ -2118,7 +2283,7 @@ export default function App() {
                                 </div>
                               ) : (
                                 <div className="py-2 px-2.5 rounded-xl border border-slate-800/70 text-slate-600 hover:border-slate-600 hover:text-slate-300 text-[11px]">
-                                  Free (+ Assign)
+                                  {can.manageResources ? 'Free (+ Assign)' : 'Free'}
                                 </div>
                               )}
                             </td>
@@ -2162,42 +2327,44 @@ export default function App() {
             </div>
 
             {/* Flexible Add New Club Resource Bar */}
-            <form
-              onSubmit={handleAddResource}
-              className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row gap-2 items-center text-xs"
-            >
-              <span className="font-bold text-yellow-400 whitespace-nowrap">
-                + Add Club Asset / Space:
-              </span>
-              <input
-                required
-                placeholder="e.g. Safety RIB 5, Training Room, Overflow Dinghy Park"
-                value={newResName}
-                onChange={(e) => setNewResName(e.target.value)}
-                className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
-              />
-              <select
-                value={newResCategory}
-                onChange={(e) => setNewResCategory(e.target.value)}
-                className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+            {can.manageResources && (
+              <form
+                onSubmit={handleAddResource}
+                className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row gap-2 items-center text-xs"
               >
-                <option value="On-Water Fleet">On-Water Fleet</option>
-                <option value="Club Training Fleet">Club Training Fleet</option>
-                <option value="Ashore & Facilities">Ashore &amp; Facilities</option>
-              </select>
-              <input
-                placeholder="Lead Role (e.g. Head Coxswain)"
-                value={newResOwner}
-                onChange={(e) => setNewResOwner(e.target.value)}
-                className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
-              />
-              <button
-                type="submit"
-                className="w-full sm:w-auto px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold"
-              >
-                Add Resource
-              </button>
-            </form>
+                <span className="font-bold text-yellow-400 whitespace-nowrap">
+                  + Add Club Asset / Space:
+                </span>
+                <input
+                  required
+                  placeholder="e.g. Safety RIB 5, Training Room, Overflow Dinghy Park"
+                  value={newResName}
+                  onChange={(e) => setNewResName(e.target.value)}
+                  className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+                />
+                <select
+                  value={newResCategory}
+                  onChange={(e) => setNewResCategory(e.target.value)}
+                  className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+                >
+                  <option value="On-Water Fleet">On-Water Fleet</option>
+                  <option value="Club Training Fleet">Club Training Fleet</option>
+                  <option value="Ashore & Facilities">Ashore &amp; Facilities</option>
+                </select>
+                <input
+                  placeholder="Lead Role (e.g. Head Coxswain)"
+                  value={newResOwner}
+                  onChange={(e) => setNewResOwner(e.target.value)}
+                  className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+                />
+                <button
+                  type="submit"
+                  className="w-full sm:w-auto px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold"
+                >
+                  Add Resource
+                </button>
+              </form>
+            )}
           </div>
         )}
 
@@ -2206,7 +2373,6 @@ export default function App() {
         {/* =================================================================== */}
         {activeTab === 'scm-sync' && (
           <div className="space-y-6">
-            {/* Header & Last Sync Badge */}
             <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">
@@ -2300,7 +2466,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* File Picker + Paste Box */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
                 <label className="border-2 border-dashed border-slate-700 hover:border-yellow-400/70 rounded-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer bg-[#091426]/60 transition">
                   <UploadCloud className="w-9 h-9 text-yellow-400 mb-2" />
@@ -2342,7 +2507,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* DIFF & PREVIEW SAFETY PANEL */}
               {scmPreview && (
                 <div className="p-4 rounded-2xl bg-[#091426] border border-yellow-400/40 space-y-4">
                   {scmPreview.error ? (
@@ -2373,8 +2537,9 @@ export default function App() {
                             Discard
                           </button>
                           <button
+                            disabled={!can.manageScmSync}
                             onClick={handleCommitScmSync}
-                            className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5"
+                            className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-xs font-extrabold flex items-center gap-1.5"
                           >
                             <CheckCircle2 className="w-4 h-4" />
                             Confirm &amp; Commit Sync to Firestore
@@ -2435,11 +2600,11 @@ export default function App() {
               )}
             </div>
 
-            {/* SYNCED UPCOMING DUTY ROSTER PREVIEW (FEEDS BATCH 3 EMAIL BUTTONS) */}
             {dutyRosters.length > 0 && (
               <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg space-y-3">
                 <h3 className="text-base font-bold text-sky-400">
-                  Synced Upcoming Duty Officials ({dutyRosters.length} Rostered Slots)
+                  Synced Upcoming Duty Officials ({dutyRosters.length} Rostered Slots — Action Links
+                  in <code>rsc_event_control</code>)
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                   {dutyRosters.map((d) => (
@@ -2481,12 +2646,14 @@ export default function App() {
                         <span className="px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 font-bold">
                           Keyword: &ldquo;{tpl.keyword}&rdquo;
                         </span>
-                        <button
-                          onClick={() => handleRemoveScmTemplate(tpl.id)}
-                          className="text-slate-500 hover:text-rose-400"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {can.manageScmSync && (
+                          <button
+                            onClick={() => handleRemoveScmTemplate(tpl.id)}
+                            className="text-slate-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                       <p className="font-bold text-white mt-1.5">{tpl.label}</p>
                       <div className="flex flex-wrap gap-1 mt-2">
@@ -2507,59 +2674,61 @@ export default function App() {
                 ))}
               </div>
 
-              <form
-                onSubmit={handleAddScmTemplate}
-                className="pt-3 border-t border-slate-800 space-y-3 text-xs"
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input
-                    required
-                    placeholder="Match Keyword (e.g. Junior Week)"
-                    value={newTplKeyword}
-                    onChange={(e) => setNewTplKeyword(e.target.value)}
-                    className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
-                  />
-                  <input
-                    required
-                    placeholder="Template Name (e.g. Junior Week Fleet)"
-                    value={newTplLabel}
-                    onChange={(e) => setNewTplLabel(e.target.value)}
-                    className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
-                  />
-                  <button
-                    type="submit"
-                    className="bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold rounded-lg px-4 py-2"
-                  >
-                    + Save Auto-Template Rule
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {resources.map((res) => {
-                    const active = newTplResources.includes(res.id);
-                    return (
-                      <button
-                        type="button"
-                        key={res.id}
-                        onClick={() =>
-                          setNewTplResources(
+              {can.manageScmSync && (
+                <form
+                  onSubmit={handleAddScmTemplate}
+                  className="pt-3 border-t border-slate-800 space-y-3 text-xs"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      required
+                      placeholder="Match Keyword (e.g. Junior Week)"
+                      value={newTplKeyword}
+                      onChange={(e) => setNewTplKeyword(e.target.value)}
+                      className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+                    />
+                    <input
+                      required
+                      placeholder="Template Name (e.g. Junior Week Fleet)"
+                      value={newTplLabel}
+                      onChange={(e) => setNewTplLabel(e.target.value)}
+                      className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+                    />
+                    <button
+                      type="submit"
+                      className="bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold rounded-lg px-4 py-2"
+                    >
+                      + Save Auto-Template Rule
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {resources.map((res) => {
+                      const active = newTplResources.includes(res.id);
+                      return (
+                        <button
+                          type="button"
+                          key={res.id}
+                          onClick={() =>
+                            setNewTplResources(
+                              active
+                                ? newTplResources.filter((id) => id !== res.id)
+                                : [...newTplResources, res.id]
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
                             active
-                              ? newTplResources.filter((id) => id !== res.id)
-                              : [...newTplResources, res.id]
-                          )
-                        }
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                          active
-                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                            : 'bg-[#091426] text-slate-400 border-slate-700'
-                        }`}
-                      >
-                        {active ? '✓ ' : '+ '}
-                        {res.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </form>
+                              ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                              : 'bg-[#091426] text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          {active ? '✓ ' : '+ '}
+                          {res.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         )}
@@ -2739,16 +2908,18 @@ export default function App() {
                   contact number only.
                 </p>
               </div>
-              <button
-                onClick={() => setShowAddVol(!showAddVol)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-sm shadow"
-              >
-                <Plus className="w-4 h-4" />
-                {showAddVol ? 'Cancel' : 'Add Volunteer'}
-              </button>
+              {can.managePool && (
+                <button
+                  onClick={() => setShowAddVol(!showAddVol)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-sm shadow"
+                >
+                  <Plus className="w-4 h-4" />
+                  {showAddVol ? 'Cancel' : 'Add Volunteer'}
+                </button>
+              )}
             </div>
 
-            {showAddVol && (
+            {showAddVol && can.managePool && (
               <form
                 onSubmit={handleSaveNewVolunteer}
                 className="bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-5 space-y-4"
@@ -2877,22 +3048,24 @@ export default function App() {
                             <h3 className="text-base font-bold text-white">{vol.name}</h3>
                             <p className="text-xs text-slate-300 mt-0.5">{vol.qualification}</p>
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              onClick={() => startEditVolunteer(vol)}
-                              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-yellow-400"
-                              title="Edit Volunteer"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteVolunteer(vol.id)}
-                              className="p-2 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white"
-                              title="Remove Volunteer (UK GDPR Right to Erasure)"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
+                          {can.managePool && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => startEditVolunteer(vol)}
+                                className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-yellow-400"
+                                title="Edit Volunteer"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteVolunteer(vol.id)}
+                                className="p-2 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white"
+                                title="Remove Volunteer (UK GDPR Right to Erasure)"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                         <div className="text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
                           <span>{vol.availability}</span>
@@ -2933,7 +3106,6 @@ export default function App() {
               </div>
             ) : (
               <form onSubmit={handleCreateEventRequest} className="space-y-5 text-sm">
-                {/* SECTION A: ORGANISER & CLASS DETAILS */}
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-sky-400">
                     1. Organiser &amp; Class Details
@@ -2998,7 +3170,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* SECTION B: EVENT DATES, FLEET SIZE & MEMBER SPONSOR */}
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-400">
                     2. Event Dates, Fleet Size &amp; Rutland Member Support
@@ -3077,7 +3248,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* INITIAL CLUB BOATS & FACILITIES REQUESTED */}
                 <div className="space-y-2.5 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-400">
                     Initial Club Boats &amp; Facilities Requested (Feeds Busyness Matrix)
@@ -3104,7 +3274,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* SECTION C: RACE MANAGEMENT, RIBS & VOLUNTEERS */}
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
                     3. Race Organisation &amp; On-Water Support
@@ -3269,7 +3438,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* SECTION D: CATERING, ACCOMMODATION & SUBMISSION CHANNEL */}
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">
                     4. Catering, Accommodation &amp; Intake Channel
@@ -3382,7 +3550,6 @@ export default function App() {
                   />
                 </div>
 
-                {/* UK GDPR PRIVACY NOTICE & CONSENT */}
                 <div className="p-3.5 rounded-xl bg-[#091426] border border-slate-700/80 space-y-2">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-400">
                     <ShieldCheck className="w-4 h-4" />
