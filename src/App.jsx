@@ -1,4 +1,13 @@
-import React, { useState, useEffect } from 'react';
+/**
+ * ============================================================================
+ * APP:     rsc_event_management (App 1 — Governance, Pipeline & Busyness Matrix)
+ * VERSION: v1.4.0 (Batch 1 — Shared Fleet Resources & Club Busyness Matrix)
+ * UPDATED: 6 December 2026
+ * DB:      rsc-events-database (Collections: rsc_open_events, rsc_resources, rsc_volunteer_pool)
+ * ============================================================================
+ */
+const APP_VERSION = 'v1.4.0 • Batch 1';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   collection,
   doc,
@@ -33,8 +42,9 @@ import {
   LogOut,
   UserX,
   Utensils,
-  Tent,
-  Users,
+  Anchor,
+  Layers,
+  Wrench,
 } from 'lucide-react';
 
 // Shared Committee Access PIN
@@ -94,7 +104,83 @@ function RscFlagEmblem({ className = 'w-11 h-11' }) {
   );
 }
 
-// --- INITIAL SEED DATA WITH FULL WEBSITE FORM PARAMETERS ---
+// --- DEFAULT CLUB RESOURCES (SHARED WITH rsc_event_control IN rsc_resources) ---
+const DEFAULT_CLUB_RESOURCES = [
+  {
+    id: 'res-cb-1',
+    name: 'Committee Boat 1 (Rutland Start)',
+    category: 'On-Water Fleet',
+    status: 'ready',
+    note: 'Fuelled & VHF checked.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-ml-1',
+    name: 'Mark Layer 1',
+    category: 'On-Water Fleet',
+    status: 'ready',
+    note: 'Inflatable & ground tackle loaded.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-rib-1',
+    name: 'Safety RIB 1',
+    category: 'On-Water Fleet',
+    status: 'ready',
+    note: 'Ready for duty.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-rib-2',
+    name: 'Safety RIB 2',
+    category: 'On-Water Fleet',
+    status: 'ready',
+    note: 'Ready for duty.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-rib-3',
+    name: 'Safety RIB 3',
+    category: 'On-Water Fleet',
+    status: 'restricted',
+    note: 'Trim gauge intermittent — fine for inner harbour / inshore cover.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-rib-4',
+    name: 'Safety RIB 4',
+    category: 'On-Water Fleet',
+    status: 'ready',
+    note: 'Ready for duty.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-racebox',
+    name: 'Main Race Box / Crow’s Nest',
+    category: 'Ashore & Facilities',
+    status: 'ready',
+    note: 'Hooter, flags & base VHF operational.',
+    ownerRole: 'Race Officials (RJ)',
+  },
+  {
+    id: 'res-galley',
+    name: 'Clubhouse Main Hall & Galley',
+    category: 'Ashore & Facilities',
+    status: 'ready',
+    note: 'Available for briefings & prize-giving.',
+    ownerRole: 'Galley Lead',
+  },
+  {
+    id: 'res-slipway',
+    name: 'Main Slipways & Beach Matting',
+    category: 'Ashore & Facilities',
+    status: 'ready',
+    note: 'Clear access; Check-Clean-Dry station active.',
+    ownerRole: 'Beachmaster',
+  },
+];
+
+// --- INITIAL SEED DATA WITH FULL WEBSITE FORM PARAMETERS + RESOURCE ALLOCATIONS ---
 const SEED_EVENTS = [
   {
     id: 'evt-2027-ilca-nats',
@@ -106,10 +192,21 @@ const SEED_EVENTS = [
     sourceChannel: 'RSC Website',
     memberCoordinator: 'Sarah Jenkins',
     proposedDates: '14–18 Aug 2027',
+    sessionSlot: 'All Day',
     expectedBoats: 185,
     status: 'Sailing Committee Review',
     calendarState: 'Provisional dates reserved in event calendar',
     gdprPurged: false,
+    allocatedResourceIds: [
+      'res-cb-1',
+      'res-ml-1',
+      'res-rib-1',
+      'res-rib-2',
+      'res-rib-3',
+      'res-rib-4',
+      'res-galley',
+      'res-slipway',
+    ],
     formDetails: {
       eveningDining: 'Yes - would like to explore a sit down dinner',
       raceFormat: 'Fleet',
@@ -152,10 +249,12 @@ const SEED_EVENTS = [
     sourceChannel: 'Committee Member',
     memberCoordinator: 'Tom Bradshaw',
     proposedDates: '22–23 May 2027',
+    sessionSlot: 'All Day',
     expectedBoats: 95,
     status: 'Provisional - Functional Review',
     calendarState: 'Provisional dates reserved in event calendar',
     gdprPurged: false,
+    allocatedResourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-galley', 'res-slipway'],
     formDetails: {
       eveningDining: 'Yes - some may choose to eat there but no formal meal required',
       raceFormat: 'Fleet',
@@ -195,13 +294,15 @@ const SEED_EVENTS = [
     organiserName: 'Simon Aldridge',
     organiserPosition: 'Midlands Area Rep',
     contactEmail: 'fixtures@fireballsailing.org.uk',
-    sourceChannel: 'RSC Website',
+    sourceChannel: 'Redirected SCM Request Link',
     memberCoordinator: 'Richard Lindley',
     proposedDates: '10–11 Apr 2027',
+    sessionSlot: 'All Day',
     expectedBoats: 48,
     status: 'Initial Review',
     calendarState: 'Unreserved (Awaiting Open Team Qualification)',
     gdprPurged: false,
+    allocatedResourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-3', 'res-racebox'],
     formDetails: {
       eveningDining: 'Unsure at this time',
       raceFormat: 'Fleet',
@@ -232,7 +333,7 @@ const SEED_EVENTS = [
       adminOverheads: 200,
       targetSurplus: 2200,
     },
-    notes: 'Submitted via RSC website form; checking clash with Club Spring Series.',
+    notes: 'Submitted via redirected SCM link; checking clash with Club Spring Series.',
   },
 ];
 
@@ -295,10 +396,19 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('pipeline');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [events, setEvents] = useState([]);
+  const [resources, setResources] = useState([]);
   const [volunteers, setVolunteers] = useState([]);
   const [dbStatus, setDbStatus] = useState('connecting');
   const [dbError, setDbError] = useState('');
   const [selectedEventId, setSelectedEventId] = useState(null);
+
+  // Resource Matrix Filter & Add Asset State
+  const [matrixFilter, setMatrixFilter] = useState('all'); // all | active | confirmed
+  const [newResName, setNewResName] = useState('');
+  const [newResCategory, setNewResCategory] = useState('On-Water Fleet');
+  const [newResOwner, setNewResOwner] = useState('Head Coxswain');
+  const [editingNoteId, setEditingNoteId] = useState(null);
+  const [noteDraft, setNoteDraft] = useState('');
 
   // Volunteer Pool State
   const [editingVolId, setEditingVolId] = useState(null);
@@ -312,7 +422,7 @@ export default function App() {
   });
   const [showAddVol, setShowAddVol] = useState(false);
 
-  // Exact RSC Website Open Event Request Form State (All 18 Form Questions)
+  // Exact RSC Website Open Event Request Form State (+ Initial Resource Selection)
   const [requestForm, setRequestForm] = useState({
     organiserName: '',
     contactEmail: '',
@@ -320,9 +430,10 @@ export default function App() {
     organiserPosition: '',
     title: '',
     proposedDates: '',
+    sessionSlot: 'All Day',
     expectedBoats: 60,
     entryFeePerBoat: 70,
-    sourceChannel: 'RSC Website',
+    sourceChannel: 'Redirected SCM Request Link',
     eveningDining: 'Yes - some may choose to eat there but no formal meal required',
     raceFormat: 'Fleet',
     bringRaceOfficer: 'No',
@@ -336,6 +447,7 @@ export default function App() {
     accommodationChoice: 'Yes',
     accommodationOther: '',
     memberCoordinator: '',
+    requestedResourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-slipway'],
     notes: '',
     gdprAccepted: false,
   });
@@ -355,6 +467,7 @@ export default function App() {
     if (!user) return;
 
     const eventsRef = collection(db, 'rsc_open_events');
+    const resourcesRef = collection(db, 'rsc_resources');
     const volsRef = collection(db, 'rsc_volunteer_pool');
 
     const unsubEvents = onSnapshot(
@@ -381,6 +494,25 @@ export default function App() {
       }
     );
 
+    const unsubResources = onSnapshot(
+      resourcesRef,
+      async (snapshot) => {
+        if (snapshot.empty) {
+          for (const res of DEFAULT_CLUB_RESOURCES) {
+            await setDoc(doc(db, 'rsc_resources', res.id), res);
+          }
+        } else {
+          const loadedRes = snapshot.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => (a.category + a.name).localeCompare(b.category + b.name));
+          setResources(loadedRes);
+        }
+      },
+      (err) => {
+        console.error('Firestore resources error:', err);
+      }
+    );
+
     const unsubVols = onSnapshot(
       volsRef,
       async (snapshot) => {
@@ -399,6 +531,7 @@ export default function App() {
 
     return () => {
       unsubEvents();
+      unsubResources();
       unsubVols();
     };
   }, [user]);
@@ -424,7 +557,48 @@ export default function App() {
   const handleLockPortal = async () => {
     await signOut(auth);
     setEvents([]);
+    setResources([]);
     setVolunteers([]);
+  };
+
+  // --- RESOURCE MATRIX & READINESS MUTATIONS ---
+  const handleToggleAllocation = async (eventObj, resourceId) => {
+    const existing = eventObj.allocatedResourceIds || [];
+    const updated = existing.includes(resourceId)
+      ? existing.filter((id) => id !== resourceId)
+      : [...existing, resourceId];
+    await updateDoc(doc(db, 'rsc_open_events', eventObj.id), {
+      allocatedResourceIds: updated,
+    });
+  };
+
+  const handleSetResourceStatus = async (resourceId, nextStatus) => {
+    await updateDoc(doc(db, 'rsc_resources', resourceId), { status: nextStatus });
+  };
+
+  const handleSaveResourceNote = async (resourceId) => {
+    await updateDoc(doc(db, 'rsc_resources', resourceId), { note: noteDraft.trim() });
+    setEditingNoteId(null);
+    setNoteDraft('');
+  };
+
+  const handleAddResource = async (e) => {
+    e.preventDefault();
+    if (!newResName.trim()) return;
+    const id = `res-${Date.now()}`;
+    await setDoc(doc(db, 'rsc_resources', id), {
+      id,
+      name: newResName.trim(),
+      category: newResCategory,
+      status: 'ready',
+      note: 'Ready for duty.',
+      ownerRole: newResOwner,
+    });
+    setNewResName('');
+  };
+
+  const handleDeleteResource = async (resourceId) => {
+    await deleteDoc(doc(db, 'rsc_resources', resourceId));
   };
 
   // --- WORKFLOW GATE UPDATER ---
@@ -538,7 +712,15 @@ export default function App() {
     await deleteDoc(doc(db, 'rsc_volunteer_pool', id));
   };
 
-  // --- NEW EVENT REQUEST SUBMISSION (ALL 18 WEBSITE FORM FIELDS) ---
+  // --- NEW EVENT REQUEST SUBMISSION ---
+  const toggleRequestedResource = (resId) => {
+    const current = requestForm.requestedResourceIds || [];
+    const next = current.includes(resId)
+      ? current.filter((id) => id !== resId)
+      : [...current, resId];
+    setRequestForm({ ...requestForm, requestedResourceIds: next });
+  };
+
   const handleCreateEventRequest = async (e) => {
     e.preventDefault();
     if (
@@ -564,10 +746,12 @@ export default function App() {
       sourceChannel: requestForm.sourceChannel,
       memberCoordinator: requestForm.memberCoordinator.trim(),
       proposedDates: requestForm.proposedDates.trim(),
+      sessionSlot: requestForm.sessionSlot,
       expectedBoats: Number(requestForm.expectedBoats) || 50,
       status: 'Initial Review',
       calendarState: 'Unreserved (Awaiting Open Team Qualification)',
       gdprPurged: false,
+      allocatedResourceIds: requestForm.requestedResourceIds || [],
       formDetails: {
         eveningDining: requestForm.eveningDining,
         raceFormat: requestForm.raceFormat,
@@ -611,9 +795,10 @@ export default function App() {
       organiserPosition: '',
       title: '',
       proposedDates: '',
+      sessionSlot: 'All Day',
       expectedBoats: 60,
       entryFeePerBoat: 70,
-      sourceChannel: 'RSC Website',
+      sourceChannel: 'Redirected SCM Request Link',
       eveningDining: 'Yes - some may choose to eat there but no formal meal required',
       raceFormat: 'Fleet',
       bringRaceOfficer: 'No',
@@ -627,6 +812,7 @@ export default function App() {
       accommodationChoice: 'Yes',
       accommodationOther: '',
       memberCoordinator: '',
+      requestedResourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-slipway'],
       notes: '',
       gdprAccepted: false,
     });
@@ -653,6 +839,17 @@ export default function App() {
     return { entryRev, totalIncome, totalCost, netSurplus, breakEvenBoats };
   };
 
+  const matrixEvents = useMemo(() => {
+    if (matrixFilter === 'confirmed') return events.filter((e) => e.status === 'Confirmed');
+    if (matrixFilter === 'active') return events.filter((e) => e.status !== 'Rejected');
+    return events;
+  }, [events, matrixFilter]);
+
+  const unavailableResourcesCount = useMemo(
+    () => resources.filter((r) => r.status !== 'ready').length,
+    [resources]
+  );
+
   if (authLoading) {
     return (
       <div className="min-h-screen bg-[#07111F] flex items-center justify-center text-yellow-400 font-semibold">
@@ -670,7 +867,7 @@ export default function App() {
             <RscFlagEmblem className="w-12 h-11" />
             <div>
               <h1 className="text-lg font-extrabold text-yellow-400">Rutland Sailing Club</h1>
-              <p className="text-xs text-slate-300">Open Events Governance &amp; Approval Portal</p>
+              <p className="text-xs text-slate-300">Open Events Governance & Resource Portal</p>
             </div>
           </div>
 
@@ -680,8 +877,8 @@ export default function App() {
               <span>UK GDPR Protected Committee Access</span>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              This portal contains volunteer contact details and event governance records. Enter the
-              RSC Committee PIN to unlock live database sync.
+              This portal contains volunteer contact details, resource allocations, and event
+              governance records. Enter the RSC Committee PIN to unlock live database sync.
             </p>
           </div>
 
@@ -739,6 +936,12 @@ export default function App() {
         (e) => e.status === 'Sailing Committee Review' || e.status === 'Open Team Approved'
       ).length,
     },
+    {
+      id: 'resources',
+      label: 'Busyness & Resources',
+      icon: Layers,
+      badge: unavailableResourcesCount > 0 ? unavailableResourcesCount : undefined,
+    },
     { id: 'finance', label: 'Break-Even & P&L', icon: PoundSterling },
     { id: 'pool', label: 'DW Coxswain & RO Pool', icon: LifeBuoy, badge: volunteers.length },
     { id: 'request', label: 'Event Form', icon: Plus },
@@ -757,11 +960,11 @@ export default function App() {
                   Rutland Sailing Club
                 </h1>
                 <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 border border-yellow-400/30">
-                  v1.4.0
+                  v1.4.0 • Batch 1
                 </span>
               </div>
               <p className="text-xs sm:text-sm font-medium text-yellow-200/90">
-                Open Events Governance &amp; Approval Portal
+                Open Events Governance, Busyness & Resource Matrix
               </p>
             </div>
           </div>
@@ -868,11 +1071,11 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-white">
-                  Open Event Application &amp; Approval Pipeline
+                  Open Event Application & Approval Pipeline
                 </h2>
                 <p className="text-sm text-slate-400">
-                  Tracks bids from RSC Website or Committee Member through Open Team, Functional
-                  Reviews &amp; Sailing Committee.
+                  Tracks bids from RSC Website, Committee Member, or Redirected SCM Link through
+                  Open Team, Functional Reviews & Sailing Committee.
                 </p>
               </div>
               <button
@@ -888,6 +1091,9 @@ export default function App() {
               {events.map((evt) => {
                 const r = evt.reviews || {};
                 const fd = evt.formDetails || {};
+                const allocatedAssets = resources.filter((res) =>
+                  (evt.allocatedResourceIds || []).includes(res.id)
+                );
                 const functionalDone =
                   r.raceOrganisation === 'approved' &&
                   r.facilities === 'approved' &&
@@ -916,7 +1122,8 @@ export default function App() {
                         <h3 className="text-lg font-bold text-white">{evt.title}</h3>
                         <p className="text-xs text-slate-400">
                           {evt.classAssoc} •{' '}
-                          <strong className="text-slate-200">{evt.proposedDates}</strong> • Est.{' '}
+                          <strong className="text-slate-200">{evt.proposedDates}</strong> (
+                          {evt.sessionSlot || 'All Day'}) • Est.{' '}
                           <strong className="text-slate-200">{evt.expectedBoats} boats</strong>
                         </p>
                         {evt.organiserName && (
@@ -944,6 +1151,40 @@ export default function App() {
                       </div>
                     </div>
 
+                    {/* Allocated Club Assets Strip (Synced with Busyness Matrix & rsc_event_control) */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-[#091426] border border-slate-800/90 rounded-xl px-3.5 py-2.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-yellow-400 flex items-center gap-1 mr-1">
+                          <Anchor className="w-3.5 h-3.5" /> Requested / Held Assets (
+                          {allocatedAssets.length}):
+                        </span>
+                        {allocatedAssets.length === 0 ? (
+                          <span className="text-slate-500 italic">None allocated</span>
+                        ) : (
+                          allocatedAssets.map((a) => (
+                            <span
+                              key={a.id}
+                              className={`px-2 py-0.5 rounded-full font-semibold border ${
+                                a.status === 'ready'
+                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  : a.status === 'restricted'
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                  : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                              }`}
+                            >
+                              {a.name}
+                            </span>
+                          ))
+                        )}
+                      </div>
+                      <button
+                        onClick={() => setActiveTab('resources')}
+                        className="text-yellow-400 hover:underline font-bold"
+                      >
+                        Edit in Busyness Matrix →
+                      </button>
+                    </div>
+
                     {/* Website Request Form Operational Summary Strip */}
                     {evt.formDetails && (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs bg-[#091426]/80 border border-slate-800/90 rounded-xl p-3">
@@ -963,7 +1204,7 @@ export default function App() {
 
                         <div className="space-y-1">
                           <p className="font-bold text-emerald-400 flex items-center gap-1">
-                            <LifeBuoy className="w-3.5 h-3.5" /> Coxswain &amp; Safety Inputs
+                            <LifeBuoy className="w-3.5 h-3.5" /> Coxswain & Safety Inputs
                           </p>
                           <p className="text-slate-300">
                             Bringing RIBs: <strong>{fd.bringRibs || 'TBC'}</strong>
@@ -975,7 +1216,7 @@ export default function App() {
 
                         <div className="space-y-1">
                           <p className="font-bold text-amber-400 flex items-center gap-1">
-                            <Utensils className="w-3.5 h-3.5" /> Facilities &amp; Member Access
+                            <Utensils className="w-3.5 h-3.5" /> Facilities & Member Access
                           </p>
                           <p className="text-slate-300 truncate" title={fd.eveningDining}>
                             Dining: <strong>{fd.eveningDining || 'TBC'}</strong>
@@ -999,7 +1240,7 @@ export default function App() {
                             Initial Qualification Check
                           </p>
                           <p className="text-xs text-slate-400 mt-1">
-                            Does event qualify? Reserves provisional calendar dates.
+                            Does event qualify? Reserves provisional calendar dates & boats.
                           </p>
                         </div>
                         <div className="flex items-center gap-2 pt-1">
@@ -1094,7 +1335,7 @@ export default function App() {
                             Submit to Sailing Committee
                           </p>
                           <p className="text-xs text-slate-400 mt-1">
-                            Requires Race Org, Facilities &amp; Coxswain acceptance.
+                            Requires Race Org, Facilities & Coxswain acceptance.
                           </p>
                         </div>
 
@@ -1159,7 +1400,7 @@ export default function App() {
                   </h2>
                   <p className="text-sm text-slate-300 mt-1">
                     Final governance sign-off converts provisional calendar holds into{' '}
-                    <strong className="text-emerald-300">Confirmed Dates</strong>.
+                    <strong className="text-emerald-300">Confirmed Dates & Fleet Holds</strong>.
                   </p>
                 </div>
                 <Award className="w-10 h-10 text-yellow-400 shrink-0" />
@@ -1268,17 +1509,290 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 3: BREAK-EVEN & P&L CALCULATOR                                  */}
+        {/* TAB 3: CLUB BUSYNESS & RESOURCE ALLOCATION MATRIX (BATCH 1)         */}
+        {/* =================================================================== */}
+        {activeTab === 'resources' && (
+          <div className="space-y-6">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold text-white">
+                  Club Busyness & Resource Allocation Matrix
+                </h2>
+                <p className="text-sm text-slate-400">
+                  Live view of club boats, RIBs, Race Box & facilities across Confirmed events and
+                  Pending/Provisional bids (synced live with <code>rsc_event_control</code>).
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 bg-[#0E1E36] p-1 rounded-xl border border-slate-800 text-xs">
+                {[
+                  { id: 'all', label: 'All Events' },
+                  { id: 'active', label: 'Confirmed + Pending' },
+                  { id: 'confirmed', label: 'Confirmed Only' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    onClick={() => setMatrixFilter(opt.id)}
+                    className={`px-3 py-1.5 rounded-lg font-bold transition ${
+                      matrixFilter === opt.id
+                        ? 'bg-yellow-400 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Matrix Legend */}
+            <div className="flex flex-wrap items-center gap-4 text-xs bg-[#0E1E36] border border-slate-800 rounded-xl px-4 py-2.5">
+              <span className="font-bold text-slate-300">Matrix Key:</span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                <span className="w-3 h-3 rounded bg-emerald-500 inline-block" /> Confirmed Allocation
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-amber-300 font-semibold">
+                <span className="w-3 h-3 rounded border border-dashed border-amber-400 bg-amber-500/20 inline-block" />{' '}
+                Pending / Provisional Bid
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-rose-300 font-semibold">
+                <span className="w-3 h-3 rounded bg-rose-500/40 border border-rose-500 inline-block" />{' '}
+                Asset Restricted / Out of Service
+              </span>
+              <span className="text-slate-400">• Tap any cell to toggle asset allocation</span>
+            </div>
+
+            {/* Interactive Resource Matrix Table */}
+            <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl shadow-lg overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-[#091426] border-b border-slate-800 text-slate-300">
+                      <th className="py-3.5 px-4 font-extrabold uppercase tracking-wider min-w-[230px]">
+                        Club Asset & Live Readiness
+                      </th>
+                      {matrixEvents.map((ev) => (
+                        <th
+                          key={ev.id}
+                          className="py-3.5 px-3 text-center border-l border-slate-800/80 min-w-[165px]"
+                        >
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border mb-1 ${
+                              STATUS_BADGES[ev.status] || STATUS_BADGES['Initial Review']
+                            }`}
+                          >
+                            {ev.status === 'Confirmed' ? 'CONFIRMED' : 'PENDING / PROV'}
+                          </span>
+                          <div className="font-extrabold text-white text-xs leading-snug">
+                            {ev.title}
+                          </div>
+                          <div className="text-[11px] text-yellow-400 font-semibold mt-0.5">
+                            {ev.proposedDates} ({ev.sessionSlot || 'All Day'})
+                          </div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/80">
+                    {resources.map((res) => (
+                      <tr key={res.id} className="hover:bg-slate-800/30">
+                        <td className="py-3 px-4">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                                {res.category}
+                              </span>
+                              <span className="font-bold text-slate-100 text-xs">{res.name}</span>
+                            </div>
+                            <button
+                              onClick={() => handleDeleteResource(res.id)}
+                              className="text-slate-600 hover:text-rose-400 p-0.5"
+                              title="Remove Resource"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Quick Bosun / Facilities Status Toggle */}
+                          <div className="flex items-center gap-1 mt-1.5">
+                            {[
+                              { id: 'ready', label: 'Green', active: 'bg-emerald-500 text-slate-950' },
+                              {
+                                id: 'restricted',
+                                label: 'Amber',
+                                active: 'bg-amber-400 text-slate-950',
+                              },
+                              {
+                                id: 'out-of-service',
+                                label: 'Red',
+                                active: 'bg-rose-500 text-white',
+                              },
+                            ].map((st) => (
+                              <button
+                                key={st.id}
+                                onClick={() => handleSetResourceStatus(res.id, st.id)}
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold border transition ${
+                                  res.status === st.id
+                                    ? `${st.active} border-transparent`
+                                    : 'bg-[#091426] text-slate-400 border-slate-800 hover:text-white'
+                                }`}
+                              >
+                                {st.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {editingNoteId === res.id ? (
+                            <div className="flex gap-1 mt-1.5">
+                              <input
+                                value={noteDraft}
+                                onChange={(e) => setNoteDraft(e.target.value)}
+                                className="flex-1 bg-[#091426] border border-slate-700 rounded px-2 py-1 text-[11px] text-white"
+                              />
+                              <button
+                                onClick={() => handleSaveResourceNote(res.id)}
+                                className="px-2 py-1 rounded bg-emerald-500 text-slate-950 font-bold text-[10px]"
+                              >
+                                Save
+                              </button>
+                            </div>
+                          ) : (
+                            <p
+                              onClick={() => {
+                                setEditingNoteId(res.id);
+                                setNoteDraft(res.note || '');
+                              }}
+                              className="text-[11px] text-slate-400 mt-1 cursor-pointer hover:text-slate-200 flex items-center gap-1"
+                            >
+                              <Wrench className="w-3 h-3 text-slate-500 shrink-0" />
+                              <span className="truncate max-w-[200px]">{res.note}</span>
+                            </p>
+                          )}
+                        </td>
+
+                        {matrixEvents.map((ev) => {
+                          const isAllocated = (ev.allocatedResourceIds || []).includes(res.id);
+                          const isConfirmed = ev.status === 'Confirmed';
+
+                          return (
+                            <td
+                              key={ev.id}
+                              onClick={() => handleToggleAllocation(ev, res.id)}
+                              className="py-3 px-3 text-center border-l border-slate-800/80 cursor-pointer select-none"
+                            >
+                              {isAllocated ? (
+                                <div
+                                  className={`py-2 px-2.5 rounded-xl font-bold text-[11px] transition ${
+                                    res.status === 'out-of-service'
+                                      ? 'bg-rose-500/25 text-rose-200 border border-rose-500'
+                                      : isConfirmed
+                                      ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                                      : 'bg-amber-500/20 text-amber-200 border border-dashed border-amber-400'
+                                  }`}
+                                >
+                                  {res.status === 'out-of-service'
+                                    ? '⚠ OOS Clash'
+                                    : isConfirmed
+                                    ? '✓ Confirmed'
+                                    : 'Provisional Hold'}
+                                </div>
+                              ) : (
+                                <div className="py-2 px-2.5 rounded-xl border border-slate-800/70 text-slate-600 hover:border-slate-600 hover:text-slate-300 text-[11px]">
+                                  Free (+ Assign)
+                                </div>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+
+                    {/* Summary Load Row */}
+                    <tr className="bg-[#091426] font-extrabold text-xs">
+                      <td className="py-3 px-4 text-yellow-400 uppercase">
+                        Total Club Capacity Committed
+                      </td>
+                      {matrixEvents.map((ev) => {
+                        const count = (ev.allocatedResourceIds || []).length;
+                        const pct =
+                          resources.length === 0 ? 0 : Math.round((count / resources.length) * 100);
+                        return (
+                          <td
+                            key={ev.id}
+                            className="py-3 px-3 text-center border-l border-slate-800/80"
+                          >
+                            <span
+                              className={`px-2.5 py-1 rounded-full ${
+                                pct >= 75
+                                  ? 'bg-rose-500/20 text-rose-300'
+                                  : pct >= 50
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-emerald-500/20 text-emerald-300'
+                              }`}
+                            >
+                              {count}/{resources.length} Assets ({pct}%)
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Flexible Add New Club Resource Bar */}
+            <form
+              onSubmit={handleAddResource}
+              className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row gap-2 items-center text-xs"
+            >
+              <span className="font-bold text-yellow-400 whitespace-nowrap">
+                + Add Club Asset / Space:
+              </span>
+              <input
+                required
+                placeholder="e.g. Safety RIB 5, Training Room, Overflow Dinghy Park"
+                value={newResName}
+                onChange={(e) => setNewResName(e.target.value)}
+                className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+              />
+              <select
+                value={newResCategory}
+                onChange={(e) => setNewResCategory(e.target.value)}
+                className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+              >
+                <option value="On-Water Fleet">On-Water Fleet</option>
+                <option value="Club Training Fleet">Club Training Fleet</option>
+                <option value="Ashore & Facilities">Ashore & Facilities</option>
+              </select>
+              <input
+                placeholder="Lead Role (e.g. Head Coxswain)"
+                value={newResOwner}
+                onChange={(e) => setNewResOwner(e.target.value)}
+                className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+              />
+              <button
+                type="submit"
+                className="w-full sm:w-auto px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold"
+              >
+                Add Resource
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* =================================================================== */}
+        {/* TAB 4: BREAK-EVEN & P&L CALCULATOR                                  */}
         {/* =================================================================== */}
         {activeTab === 'finance' && selectedEvent && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-white">
-                  Event Financial &amp; Break-Even Model
+                  Event Financial & Break-Even Model
                 </h2>
                 <p className="text-sm text-slate-400">
-                  Live P&amp;L modelling synced to Cloud Firestore.
+                  Live P&L modelling synced to Cloud Firestore.
                 </p>
               </div>
               <select
@@ -1307,7 +1821,7 @@ export default function App() {
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                   <div className="lg:col-span-2 bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 space-y-4">
                     <h3 className="text-base font-bold text-yellow-400">
-                      Revenue &amp; Cost Assumptions ({selectedEvent.expectedBoats} Expected Boats)
+                      Revenue & Cost Assumptions ({selectedEvent.expectedBoats} Expected Boats)
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                       <div>
@@ -1323,7 +1837,7 @@ export default function App() {
                       </div>
                       <div>
                         <label className="block text-xs text-slate-400 mb-1">
-                          Net Bar &amp; Galley Contribution (£)
+                          Net Bar & Galley Contribution (£)
                         </label>
                         <input
                           type="number"
@@ -1345,7 +1859,7 @@ export default function App() {
                       </div>
                       <div>
                         <label className="block text-xs text-slate-400 mb-1">
-                          Safety Boats &amp; Fuel Cost (£)
+                          Safety Boats & Fuel Cost (£)
                         </label>
                         <input
                           type="number"
@@ -1356,7 +1870,7 @@ export default function App() {
                       </div>
                       <div>
                         <label className="block text-xs text-slate-400 mb-1">
-                          Race Management &amp; Marks (£)
+                          Race Management & Marks (£)
                         </label>
                         <input
                           type="number"
@@ -1367,7 +1881,7 @@ export default function App() {
                       </div>
                       <div>
                         <label className="block text-xs text-slate-400 mb-1">
-                          Admin, Trophies &amp; Overheads (£)
+                          Admin, Trophies & Overheads (£)
                         </label>
                         <input
                           type="number"
@@ -1381,7 +1895,7 @@ export default function App() {
 
                   <div className="bg-[#0E1E36] border border-yellow-400/30 rounded-2xl p-5 flex flex-col justify-between space-y-4">
                     <div className="space-y-3">
-                      <h3 className="text-base font-bold text-white">Projected P&amp;L Summary</h3>
+                      <h3 className="text-base font-bold text-white">Projected P&L Summary</h3>
                       <div className="flex justify-between text-sm py-1.5 border-b border-slate-800">
                         <span className="text-slate-400">Entry Fee Revenue</span>
                         <span className="font-semibold text-white">
@@ -1428,17 +1942,17 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 4: DW COXSWAIN & RACE OFFICER POOL                              */}
+        {/* TAB 5: DW COXSWAIN & RACE OFFICER POOL                              */}
         {/* =================================================================== */}
         {activeTab === 'pool' && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-white">
-                  DW Coxswain &amp; Race Officer Pool
+                  DW Coxswain & Race Officer Pool
                 </h2>
                 <p className="text-sm text-slate-400">
-                  UK GDPR Minimised Roster: Stores role, RYA qualification, availability &amp;
+                  UK GDPR Minimised Roster: Stores role, RYA qualification, availability &
                   contact number only.
                 </p>
               </div>
@@ -1474,7 +1988,7 @@ export default function App() {
                   >
                     <option value="DW Coxswain">DW Coxswain</option>
                     <option value="Race Officer">Race Officer</option>
-                    <option value="Both (RO & DW Coxswain)">Both (RO &amp; DW Coxswain)</option>
+                    <option value="Both (RO & DW Coxswain)">Both (RO & DW Coxswain)</option>
                   </select>
                   <input
                     placeholder="Qualification (e.g. RYA Safety Boat)"
@@ -1529,7 +2043,7 @@ export default function App() {
                             <option value="DW Coxswain">DW Coxswain</option>
                             <option value="Race Officer">Race Officer</option>
                             <option value="Both (RO & DW Coxswain)">
-                              Both (RO &amp; DW Coxswain)
+                              Both (RO & DW Coxswain)
                             </option>
                           </select>
                           <input
@@ -1613,12 +2127,13 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 5: FULL RSC WEBSITE OPEN EVENT REQUEST FORM (ALL 18 FIELDS)     */}
+        {/* TAB 6: FULL RSC WEBSITE OPEN EVENT REQUEST FORM (+ ASSET REQUESTS)  */}
         {/* =================================================================== */}
         {activeTab === 'request' && (
           <div className="max-w-3xl mx-auto bg-[#0E1E36] border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
             <div className="border-b border-slate-800 pb-4">
               <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">
+                Redirected SCM / Website Intake
               </span>
               <h2 className="text-xl font-bold text-white mt-0.5">
                 RSC — Open Event Request Form
@@ -1629,14 +2144,16 @@ export default function App() {
               <div className="p-6 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-center space-y-2">
                 <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
                 <p className="text-base font-bold text-white">Event Request Logged in Firestore!</p>
-                <p className="text-xs text-slate-300">Routing to Open Team Initial Review...</p>
+                <p className="text-xs text-slate-300">
+                  Routing to Open Team Initial Review & Busyness Matrix...
+                </p>
               </div>
             ) : (
               <form onSubmit={handleCreateEventRequest} className="space-y-5 text-sm">
                 {/* SECTION A: ORGANISER & CLASS DETAILS */}
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-sky-400">
-                    1. Organiser &amp; Class Details
+                    1. Organiser & Class Details
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
@@ -1701,7 +2218,7 @@ export default function App() {
                 {/* SECTION B: EVENT DATES, FLEET SIZE & MEMBER SPONSOR */}
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-400">
-                    2. Event Dates, Fleet Size &amp; Rutland Member Support
+                    2. Event Dates, Fleet Size & Rutland Member Support
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
@@ -1732,6 +2249,22 @@ export default function App() {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Session Window
+                      </label>
+                      <select
+                        value={requestForm.sessionSlot}
+                        onChange={(e) =>
+                          setRequestForm({ ...requestForm, sessionSlot: e.target.value })
+                        }
+                        className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
+                      >
+                        <option value="All Day">All Day / Full Weekend</option>
+                        <option value="AM">Morning Session (AM)</option>
+                        <option value="PM">Afternoon Session (PM)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
                         Estimated Number of Boats *
                       </label>
                       <input
@@ -1744,7 +2277,7 @@ export default function App() {
                         className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white"
                       />
                     </div>
-                    <div>
+                    <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-yellow-300 mb-1">
                         Rutland Member Supporting Event (Coordinator) *
                       </label>
@@ -1761,10 +2294,37 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* INITIAL CLUB BOATS & FACILITIES REQUESTED */}
+                <div className="space-y-2.5 pt-2 border-t border-slate-800">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-400">
+                    Initial Club Boats & Facilities Requested (Feeds Busyness Matrix)
+                  </h3>
+                  <div className="flex flex-wrap gap-2">
+                    {resources.map((res) => {
+                      const selected = (requestForm.requestedResourceIds || []).includes(res.id);
+                      return (
+                        <button
+                          type="button"
+                          key={res.id}
+                          onClick={() => toggleRequestedResource(res.id)}
+                          className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                            selected
+                              ? 'bg-yellow-400 text-slate-950 border-yellow-300'
+                              : 'bg-[#091426] text-slate-300 border-slate-700 hover:border-slate-500'
+                          }`}
+                        >
+                          {selected ? '✓ ' : '+ '}
+                          {res.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* SECTION C: RACE MANAGEMENT, RIBS & VOLUNTEERS */}
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                    3. Race Organisation &amp; On-Water Support
+                    3. Race Organisation & On-Water Support
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
@@ -1854,7 +2414,7 @@ export default function App() {
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Collect Entries &amp; Registration?
+                        Collect Entries & Registration?
                       </label>
                       <select
                         value={requestForm.handleEntriesRegistration}
@@ -1929,7 +2489,7 @@ export default function App() {
                 {/* SECTION D: CATERING, ACCOMMODATION & SUBMISSION CHANNEL */}
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                    4. Catering, Accommodation &amp; Intake Channel
+                    4. Catering, Accommodation & Intake Channel
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
@@ -2000,6 +2560,9 @@ export default function App() {
                         }
                         className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
                       >
+                        <option value="Redirected SCM Request Link">
+                          Redirected SCM "Request Event" Link
+                        </option>
                         <option value="RSC Website">Request for Open Event — via RSC Website</option>
                         <option value="Committee Member">
                           Request for Open Event — Committee Member
@@ -2040,7 +2603,7 @@ export default function App() {
                 <div className="p-3.5 rounded-xl bg-[#091426] border border-slate-700/80 space-y-2">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-400">
                     <ShieldCheck className="w-4 h-4" />
-                    <span>UK GDPR &amp; Rutland Sailing Club Data Privacy Notice</span>
+                    <span>UK GDPR & Rutland Sailing Club Data Privacy Notice</span>
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed">
                     Personal contact details submitted in this form are processed by Rutland Sailing
