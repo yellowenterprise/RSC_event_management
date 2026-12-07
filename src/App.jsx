@@ -1,12 +1,12 @@
 /**
  * ============================================================================
  * APP:     rsc_event_management (Open Events & Fleet Planner)
- * VERSION: v1.8.0 (Unified Stage 2 Cards, Inline Stage 4 Ratification, Fleet Calendar View & Clash Detector)
+ * VERSION: v1.9.0 (Tightened Pipeline Cards, Resource Load vs Available, Stage 3 Fix, iPhone Safari Lock & Event Microsite)
  * UPDATED: 7 December 2026
  * DB:      rsc-events-database (Collections: rsc_open_events, rsc_resources, rsc_volunteer_pool, rsc_duty_rosters, rsc_system_lists)
  * ============================================================================
  */
-const APP_VERSION = 'v1.8.0';
+const APP_VERSION = 'v1.9.0';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -60,6 +60,11 @@ import {
   ChevronRight,
   LayoutGrid,
   Table as TableIcon,
+  Globe,
+  Megaphone,
+  Copy,
+  Check,
+  ExternalLink,
 } from 'lucide-react';
 
 // --- DEFAULT ROLE-ASSIGNED PINS (EDITABLE IN OFFICE & ADMIN HUB) ---
@@ -135,7 +140,7 @@ const SAMPLE_SCM_DUTIES_CSV = `Date,Session,Event Name,Duty Role,Volunteer Name,
 04 Apr 2027,AM,Sunday Club Racing — Spring Series R1,Lead Coxswain,Mark Henderson,m.henderson@example.org
 04 Apr 2027,All Day,RYA Adult Level 2 Training Course,Senior Instructor,Pauline Mercer,p.mercer@example.org`;
 
-// --- DATE PARSER & RANGE HELPERS (FOR CALENDAR VIEW & OVERLAP DETECTION) ---
+// --- DATE PARSER & RANGE HELPERS ---
 const MONTH_MAP = {
   jan: 0, january: 0,
   feb: 1, february: 1,
@@ -255,6 +260,7 @@ const SEED_EVENTS = [
     status: 'Sailing Committee Review',
     calendarState: 'Provisional dates reserved in event calendar',
     gdprPurged: false,
+    micrositePublished: true,
     allocatedResourceIds: ['res-cb-1', 'res-ml-1', 'res-rib-1', 'res-rib-2', 'res-rib-3', 'res-rib-4', 'res-galley', 'res-slipway'],
     formDetails: {
       eveningDining: 'Yes - would like to explore a sit down dinner',
@@ -295,6 +301,7 @@ const SEED_EVENTS = [
     status: 'Provisional - Functional Review',
     calendarState: 'Provisional dates reserved in event calendar',
     gdprPurged: false,
+    micrositePublished: false,
     allocatedResourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-galley', 'res-slipway'],
     formDetails: {
       eveningDining: 'Yes - some may choose to eat there but no formal meal required',
@@ -335,6 +342,7 @@ const SEED_EVENTS = [
     status: 'Initial Review',
     calendarState: 'Unreserved (Awaiting Open Team Qualification)',
     gdprPurged: false,
+    micrositePublished: false,
     allocatedResourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-3', 'res-racebox'],
     formDetails: {
       eveningDining: 'Unsure at this time',
@@ -377,6 +385,10 @@ const STATUS_BADGES = {
 };
 
 export default function App() {
+  const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const publicEventId = urlParams.get('event');
+  const isPublicBidMode = urlParams.get('bid') === 'new';
+
   // Auth & Role-Assigned PIN State
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -387,11 +399,20 @@ export default function App() {
     () => sessionStorage.getItem('rsc_assigned_role_mgmt') || 'observer'
   );
 
-  // Navigation State — Sailing Committee Tab Retired & Folded Into Pipeline Stage 4
+  // Public Microsite State (Zero-PIN Sailor View via ?event=<id>)
+  const [publicEventDoc, setPublicEventDoc] = useState(null);
+  const [publicLoading, setPublicLoading] = useState(Boolean(publicEventId));
+
+  // Navigation State
   const [activeTab, setActiveTab] = useState('home'); // home | pipeline | resources | finance | request | admin
   const [pipelineFilter, setPipelineFilter] = useState('all'); // all | committee | provisional | confirmed
-  const [adminSubTab, setAdminSubTab] = useState('scm'); // scm | pool | pins
+  const [adminSubTab, setAdminSubTab] = useState('scm'); // scm | pool | pins | gdpr
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Broadcast Studio Modal / Drawer State
+  const [broadcastEventId, setBroadcastEventId] = useState(null);
+  const [broadcastTab, setBroadcastTab] = useState('press'); // press | whatsapp | embed
+  const [copiedKey, setCopiedKey] = useState('');
 
   // Firestore Live State
   const [events, setEvents] = useState([]);
@@ -413,9 +434,9 @@ export default function App() {
   const [newTplLabel, setNewTplLabel] = useState('');
   const [newTplResources, setNewTplResources] = useState(['res-cb-1', 'res-rib-1']);
 
-  // Fleet & Water Planner State (Matrix + Calendar View + 3-Step Lifecycle Strip)
+  // Fleet & Water Planner State
   const [plannerViewMode, setPlannerViewMode] = useState('matrix'); // matrix | calendar
-  const [calendarMonth, setCalendarMonth] = useState('2027-04'); // YYYY-MM
+  const [calendarMonth, setCalendarMonth] = useState('2027-04');
   const [selectedCalendarDate, setSelectedCalendarDate] = useState(null);
   const [matrixFilter, setMatrixFilter] = useState('all');
   const [showAddAssetBar, setShowAddAssetBar] = useState(false);
@@ -430,7 +451,7 @@ export default function App() {
   const [volForm, setVolForm] = useState({ name: '', role: 'DW Coxswain', qualification: '', availability: '', phone: '', gdprConsent: true });
   const [showAddVol, setShowAddVol] = useState(false);
 
-  // New Event Bid Form State (Includes Structured Start/End Date Pickers)
+  // New Event Bid Form State
   const [requestForm, setRequestForm] = useState({
     organiserName: '', contactEmail: '', classAssoc: '', organiserPosition: '', title: '',
     startDate: '', endDate: '', proposedDates: '', sessionSlot: 'All Day', expectedBoats: 60, entryFeePerBoat: 70,
@@ -445,7 +466,7 @@ export default function App() {
   });
   const [requestSubmitted, setRequestSubmitted] = useState(false);
 
-  // --- ROLE PERMISSIONS (LOCKED TO ASSIGNED PIN) ---
+  // --- ROLE PERMISSIONS ---
   const currentRoleInfo = useMemo(
     () => rolePins.find((r) => r.roleId === activeRole) || rolePins[rolePins.length - 1],
     [rolePins, activeRole]
@@ -467,6 +488,30 @@ export default function App() {
     };
   }, [activeRole]);
 
+  // --- PUBLIC ZERO-PIN ROUTES (?event=<id> OR ?bid=new) ---
+  useEffect(() => {
+    if (!publicEventId && !isPublicBidMode) return;
+    let unsubPub = null;
+    (async () => {
+      try {
+        if (!auth.currentUser) await signInAnonymously(auth);
+        if (publicEventId) {
+          unsubPub = onSnapshot(doc(db, 'rsc_open_events', publicEventId), (snap) => {
+            if (snap.exists()) setPublicEventDoc({ id: snap.id, ...snap.data() });
+            else setPublicEventDoc(null);
+            setPublicLoading(false);
+          });
+        }
+        onSnapshot(collection(db, 'rsc_resources'), (snap) => {
+          setResources(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        });
+      } catch (err) {
+        setPublicLoading(false);
+      }
+    })();
+    return () => { if (unsubPub) unsubPub(); };
+  }, [publicEventId, isPublicBidMode]);
+
   // --- MONITOR FIREBASE AUTH ---
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
@@ -478,7 +523,7 @@ export default function App() {
 
   // --- REAL-TIME FIRESTORE LISTENERS ---
   useEffect(() => {
-    if (!user) return;
+    if (!user || publicEventId || isPublicBidMode) return;
 
     const eventsRef = collection(db, 'rsc_open_events');
     const resourcesRef = collection(db, 'rsc_resources');
@@ -556,7 +601,7 @@ export default function App() {
       unsubScmMeta();
       unsubPins();
     };
-  }, [user]);
+  }, [user, publicEventId, isPublicBidMode]);
 
   // --- ROLE-ASSIGNED PIN LOGIN HANDLER ---
   const handlePinUnlock = async (e) => {
@@ -574,7 +619,6 @@ export default function App() {
       await signInAnonymously(auth);
       setActiveRole(matchedRole.roleId);
       sessionStorage.setItem('rsc_assigned_role_mgmt', matchedRole.roleId);
-      // If Sailing Committee signs in, default pipeline filter to Awaiting Committee
       if (matchedRole.roleId === 'committee') {
         setPipelineFilter('committee');
       } else {
@@ -610,9 +654,42 @@ export default function App() {
     });
   };
 
+  // --- RESOURCE LOADING AGAINST REQUESTED & AVAILABLE (PER EVENT DATES) ---
+  const getEventResourceLoad = (evt) => {
+    const requestedIds = evt.allocatedResourceIds || [];
+    const rangeA = resolveEventDateRange(evt);
+    const heldByOthersIds = new Set();
+
+    if (rangeA) {
+      events.forEach((other) => {
+        if (other.id === evt.id || other.status === 'Rejected') return;
+        const rangeB = resolveEventDateRange(other);
+        if (rangeB && datesOverlap(rangeA, rangeB)) {
+          (other.allocatedResourceIds || []).forEach((id) => heldByOthersIds.add(id));
+        }
+      });
+    }
+
+    const oosIds = new Set(resources.filter((r) => r.status === 'out-of-service').map((r) => r.id));
+    const requestedSet = new Set(requestedIds);
+
+    const availableFreeAssets = resources.filter(
+      (r) => !requestedSet.has(r.id) && !heldByOthersIds.has(r.id) && !oosIds.has(r.id)
+    );
+
+    return {
+      requestedCount: requestedIds.length,
+      totalClubCount: resources.length,
+      availableCount: availableFreeAssets.length,
+      availableFreeAssets,
+      heldByOthersCount: heldByOthersIds.size,
+      oosCount: oosIds.size,
+    };
+  };
+
   // --- OVERLAP / DOUBLE-BOOKING CLASH DETECTOR ---
   const clashMap = useMemo(() => {
-    const map = {}; // eventId -> array of clash messages
+    const map = {};
     const activeEvents = events.filter((e) => e.status !== 'Rejected');
 
     for (let i = 0; i < activeEvents.length; i++) {
@@ -770,6 +847,7 @@ export default function App() {
             status: 'Confirmed',
             calendarState: 'Confirmed via SCM Fixture Sync',
             gdprPurged: false,
+            micrositePublished: false,
             allocatedResourceIds: item.allocatedResourceIds,
             functionalAssignments: {
               assignedRoOrOod: item.raceOfficer || '',
@@ -905,7 +983,7 @@ export default function App() {
     await deleteDoc(doc(db, 'rsc_resources', resourceId));
   };
 
-  // --- WORKFLOW GATE UPDATER (STAGES 1 TO 4 INLINE) ---
+  // --- WORKFLOW GATE UPDATER (FIXED STAGE 3 vs STAGE 4 STATE) ---
   const handleGateUpdate = async (eventObj, gateKey, decision) => {
     if (gateKey === 'initialOpenTeam' && !can.stage1OpenTeam) return;
     if (gateKey === 'raceOrganisation' && !can.stage2RaceOrg) return;
@@ -934,8 +1012,7 @@ export default function App() {
         nextCalendarState = 'Rejected at functional review — Organiser informed';
       } else if (updatedReviews.raceOrganisation === 'approved' && updatedReviews.facilities === 'approved' && updatedReviews.coxswains === 'approved') {
         nextStatus = 'Open Team Approved';
-        updatedReviews.openTeamFinal = 'approved';
-        nextCalendarState = 'Provisional dates reserved — Ready for Stage 3 / 4';
+        nextCalendarState = 'All 3 functional reviews accepted — Ready for Stage 3 Sign-Off';
       }
     }
 
@@ -966,6 +1043,12 @@ export default function App() {
     });
   };
 
+  const handleToggleMicrositePublish = async (eventObj) => {
+    await updateDoc(doc(db, 'rsc_open_events', eventObj.id), {
+      micrositePublished: !eventObj.micrositePublished,
+    });
+  };
+
   const handleGdprPurgeContact = async (eventId) => {
     if (!can.gdprPurge) return;
     await updateDoc(doc(db, 'rsc_open_events', eventId), {
@@ -973,6 +1056,12 @@ export default function App() {
       contactEmail: '[REDACTED — UK GDPR Retention Purge]',
       gdprPurged: true,
     });
+  };
+
+  const copyTextHelper = (text, key) => {
+    navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(''), 2000);
   };
 
   // --- VOLUNTEER POOL CRUD ---
@@ -1036,6 +1125,7 @@ export default function App() {
       status: 'Initial Review',
       calendarState: 'Unreserved (Awaiting Open Team Qualification)',
       gdprPurged: false,
+      micrositePublished: false,
       allocatedResourceIds: requestForm.requestedResourceIds || [],
       formDetails: {
         eveningDining: requestForm.eveningDining,
@@ -1088,8 +1178,8 @@ export default function App() {
     });
     setTimeout(() => {
       setRequestSubmitted(false);
-      setActiveTab('pipeline');
-    }, 1200);
+      if (!isPublicBidMode) setActiveTab('pipeline');
+    }, 1500);
   };
 
   const calcPnL = (evt) => {
@@ -1108,14 +1198,12 @@ export default function App() {
     return events;
   }, [events, matrixFilter]);
 
-  // --- CALENDAR MONTH GRID DATA ---
   const calendarDays = useMemo(() => {
     const [yrStr, moStr] = calendarMonth.split('-');
     const yr = Number(yrStr);
     const mo = Number(moStr) - 1;
     const firstDay = new Date(Date.UTC(yr, mo, 1));
     const daysInMonth = new Date(Date.UTC(yr, mo + 1, 0)).getUTCDate();
-    // Monday-start offset (0=Mon .. 6=Sun)
     const startOffset = (firstDay.getUTCDay() + 6) % 7;
     const cells = [];
     for (let i = 0; i < startOffset; i++) cells.push(null);
@@ -1164,6 +1252,213 @@ export default function App() {
     return events;
   }, [events, pipelineFilter]);
 
+  // ===========================================================================
+  // ZERO-PIN PUBLIC SAILOR MICROSITE ROUTE (?event=<id>)
+  // ===========================================================================
+  if (publicEventId) {
+    if (publicLoading) {
+      return <div className="min-h-screen bg-[#07111F] flex items-center justify-center text-yellow-400 font-semibold">Loading Rutland Sailing Club Event Hub...</div>;
+    }
+
+    if (!publicEventDoc || publicEventDoc.status !== 'Confirmed' || publicEventDoc.micrositePublished === false) {
+      return (
+        <div className="min-h-screen bg-[#07111F] text-slate-100 flex items-center justify-center p-4 overflow-x-hidden">
+          <div className="max-w-md w-full bg-[#0E1E36] border border-slate-800 rounded-2xl p-6 text-center space-y-3">
+            <RscFlagEmblem className="w-12 h-11 mx-auto" />
+            <h1 className="text-lg font-extrabold text-yellow-400">Event Page Not Yet Published</h1>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              This Rutland Sailing Club event is either awaiting final Sailing Committee ratification or has not been published yet.
+            </p>
+            <a href={window.location.pathname} className="inline-block px-4 py-2 rounded-xl bg-yellow-400 text-slate-950 font-extrabold text-xs">
+              Committee Sign-In
+            </a>
+          </div>
+        </div>
+      );
+    }
+
+    const fd = publicEventDoc.formDetails || {};
+    const fee = publicEventDoc.financials?.entryFeePerBoat || 0;
+    const shareMsg = `⛵ DATES CONFIRMED: ${publicEventDoc.title} at Rutland Sailing Club!\n📅 ${publicEventDoc.proposedDates} | 📍 Edith Weston, Rutland Water\n👉 Full info & visitor guide: ${window.location.href}`;
+
+    return (
+      <div className="min-h-screen bg-[#07111F] text-slate-100 font-sans overflow-x-hidden flex flex-col">
+        <header className="bg-[#0E1E36] border-b border-slate-800">
+          <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <RscFlagEmblem className="w-12 h-11" />
+              <div className="min-w-0">
+                <p className="text-base sm:text-lg font-extrabold text-yellow-400 leading-none truncate">Rutland Sailing Club</p>
+                <p className="text-xs text-slate-300 mt-1 truncate">Official Open Championship &amp; Regatta Hub • Rutland Water</p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 shrink-0">
+              CONFIRMED
+            </span>
+          </div>
+        </header>
+
+        <section className="border-b border-slate-800 py-8 px-4 bg-gradient-to-b from-[#0B192C] to-[#07111F]">
+          <div className="max-w-5xl mx-auto space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-3 py-1 rounded-lg bg-yellow-400 text-slate-950 text-xs font-extrabold uppercase tracking-wider">
+                {publicEventDoc.classAssoc}
+              </span>
+              <span className="px-3 py-1 rounded-lg bg-[#0E1E36] border border-slate-700 text-sky-300 text-xs font-bold">
+                {fd.raceFormat || 'Fleet'} Racing • Est. {publicEventDoc.expectedBoats} Boats
+              </span>
+            </div>
+
+            <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight leading-tight">
+              {publicEventDoc.title}
+            </h1>
+
+            <div className="flex flex-wrap items-center gap-3 text-sm text-slate-200 font-semibold">
+              <span className="text-yellow-300">📅 {publicEventDoc.proposedDates}</span>
+              <span>•</span>
+              <span>Edith Weston, Rutland Water (LE15 8HJ)</span>
+              {fee > 0 && (
+                <>
+                  <span>•</span>
+                  <span className="text-emerald-300">Entry: £{fee} / boat</span>
+                </>
+              )}
+            </div>
+
+            <div className="pt-2 flex flex-wrap items-center gap-3">
+              <button
+                onClick={() => copyTextHelper(shareMsg, 'pub-wa')}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs flex items-center gap-1.5"
+              >
+                {copiedKey === 'pub-wa' ? <><Check className="w-4 h-4" /> Copied WhatsApp Post!</> : <><Copy className="w-4 h-4" /> Share to Class WhatsApp</>}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <main className="max-w-5xl mx-auto px-4 py-8 grid grid-cols-1 md:grid-cols-2 gap-4 flex-1">
+          <div className="bg-white text-slate-900 rounded-2xl p-5 shadow-lg space-y-2">
+            <span className="inline-block px-2.5 py-1 rounded-lg bg-sky-100 text-sky-900 text-xs font-extrabold">1. On-Water &amp; Race Format</span>
+            <h2 className="text-lg font-extrabold">{fd.raceFormat || 'Fleet'} Championship Racing</h2>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Hosted on Rutland Water’s main basin with dedicated RSC safety RIB cover and beachmaster slipway marshalling.
+            </p>
+          </div>
+
+          <div className="bg-white text-slate-900 rounded-2xl p-5 shadow-lg space-y-2">
+            <span className="inline-block px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 text-xs font-extrabold">2. Galley &amp; Social</span>
+            <h2 className="text-lg font-extrabold">Clubhouse Galley &amp; Wet Bar</h2>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Dining plan: <strong>{fd.eveningDining || 'Clubhouse galley & bar open'}</strong>. Hot breakfasts served from 08:00 on race mornings.
+            </p>
+          </div>
+
+          <div className="bg-white text-slate-900 rounded-2xl p-5 shadow-lg space-y-2">
+            <span className="inline-block px-2.5 py-1 rounded-lg bg-indigo-100 text-indigo-900 text-xs font-extrabold">3. Camping &amp; Local Stays</span>
+            <h2 className="text-lg font-extrabold">Campervan Pitches &amp; Accommodation</h2>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              On-site pitches: <strong>{fd.accommodationInterest || 'Available via Club Office'}</strong>. Strictly pre-booked pitches only via 01780 720 292.
+            </p>
+          </div>
+
+          <div className="bg-white text-slate-900 rounded-2xl p-5 shadow-lg space-y-2">
+            <span className="inline-block px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 text-xs font-extrabold">4. Mandatory Biosecurity</span>
+            <h2 className="text-lg font-extrabold">Check • Clean • Dry Protocol</h2>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Anglian Water requirement: all visiting boats, foils, trolleys, and RIBs must arrive clean and dry and pass through the RSC washdown station before rigging.
+            </p>
+          </div>
+        </main>
+
+        <footer className="bg-[#050C17] border-t border-slate-800 py-5 px-4 text-xs text-slate-400">
+          <div className="max-w-5xl mx-auto flex flex-col sm:flex-row justify-between gap-2">
+            <span>Rutland Sailing Club • Edith Weston, Oakham LE15 8HJ • 01780 720 292</span>
+            <span>UK GDPR Compliant: Personal volunteer &amp; organiser contacts withheld</span>
+          </div>
+        </footer>
+      </div>
+    );
+  }
+
+  // ===========================================================================
+  // ZERO-PIN PUBLIC EVENT BID FORM ROUTE (?bid=new)
+  // ===========================================================================
+  if (isPublicBidMode) {
+    return (
+      <div className="min-h-screen bg-[#07111F] text-slate-100 font-sans p-4 overflow-x-hidden">
+        <div className="max-w-3xl mx-auto bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-5">
+          <div className="flex items-center gap-3 border-b border-slate-800 pb-4">
+            <RscFlagEmblem className="w-12 h-11" />
+            <div>
+              <h1 className="text-lg sm:text-xl font-extrabold text-yellow-400">Rutland Sailing Club</h1>
+              <p className="text-xs text-slate-300">Open Event Application &amp; Date Request Form</p>
+            </div>
+          </div>
+
+          {requestSubmitted ? (
+            <div className="p-6 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-center space-y-2">
+              <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
+              <p className="text-base font-bold text-white">Thank you — Your Open Event Bid Has Been Submitted!</p>
+              <p className="text-xs text-slate-300">The RSC Open Events Subcommittee and Sailing Committee will review your dates and respond shortly.</p>
+            </div>
+          ) : (
+            <form onSubmit={handleCreateEventRequest} className="space-y-4 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Name of Organiser *</label>
+                  <input required placeholder="Full name" value={requestForm.organiserName} onChange={(e) => setRequestForm({ ...requestForm, organiserName: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white text-base sm:text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Contact Email / Phone *</label>
+                  <input required placeholder="email@class.org / 07700..." value={requestForm.contactEmail} onChange={(e) => setRequestForm({ ...requestForm, contactEmail: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white text-base sm:text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Class Represented *</label>
+                  <input required placeholder="e.g. Solo, RS Aero, Fireball" value={requestForm.classAssoc} onChange={(e) => setRequestForm({ ...requestForm, classAssoc: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white text-base sm:text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Position within Class *</label>
+                  <input required placeholder="e.g. Fixtures Secretary" value={requestForm.organiserPosition} onChange={(e) => setRequestForm({ ...requestForm, organiserPosition: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white text-base sm:text-sm" />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Event Title *</label>
+                  <input required placeholder="e.g. UK National Championships 2027" value={requestForm.title} onChange={(e) => setRequestForm({ ...requestForm, title: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white text-base sm:text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Start Date *</label>
+                  <input type="date" required value={requestForm.startDate} onChange={(e) => setRequestForm({ ...requestForm, startDate: e.target.value, endDate: requestForm.endDate || e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white text-base sm:text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">End Date *</label>
+                  <input type="date" required value={requestForm.endDate} onChange={(e) => setRequestForm({ ...requestForm, endDate: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white text-base sm:text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Estimated Boats *</label>
+                  <input type="number" required value={requestForm.expectedBoats} onChange={(e) => setRequestForm({ ...requestForm, expectedBoats: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white text-base sm:text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-yellow-300 mb-1">Rutland Member Sponsor *</label>
+                  <input required placeholder="Name of RSC member sponsor" value={requestForm.memberCoordinator} onChange={(e) => setRequestForm({ ...requestForm, memberCoordinator: e.target.value })} className="w-full bg-[#091426] border border-yellow-400/50 rounded-xl px-3.5 py-2.5 text-white text-base sm:text-sm" />
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2 p-3 rounded-xl bg-[#091426] border border-slate-700 cursor-pointer">
+                <input type="checkbox" required checked={requestForm.gdprAccepted} onChange={(e) => setRequestForm({ ...requestForm, gdprAccepted: e.target.checked })} className="mt-0.5 rounded border-slate-600 text-yellow-400" />
+                <span className="text-xs text-slate-200">
+                  I consent to Rutland Sailing Club processing my contact details to evaluate this Open Event application in accordance with UK GDPR. *
+                </span>
+              </label>
+
+              <button type="submit" className="w-full py-3 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold text-sm shadow-lg">
+                Submit Open Event Application
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (authLoading) {
     return (
       <div className="min-h-screen bg-[#07111F] flex items-center justify-center text-yellow-400 font-semibold">
@@ -1175,7 +1470,7 @@ export default function App() {
   // --- ROLE-ASSIGNED PIN LOGIN GATE ---
   if (!user) {
     return (
-      <div className="min-h-screen bg-[#07111F] text-slate-100 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#07111F] text-slate-100 flex items-center justify-center p-4 overflow-x-hidden">
         <div className="max-w-md w-full bg-[#0E1E36] border border-yellow-400/30 rounded-2xl p-6 shadow-2xl space-y-5">
           <div className="flex items-center gap-3">
             <RscFlagEmblem className="w-12 h-11" />
@@ -1209,7 +1504,7 @@ export default function App() {
                   placeholder="Enter your role PIN"
                   value={pinInput}
                   onChange={(e) => setPinInput(e.target.value)}
-                  className="w-full bg-[#091426] border border-slate-700 rounded-xl pl-9 pr-3.5 py-2.5 text-white text-sm tracking-widest"
+                  className="w-full bg-[#091426] border border-slate-700 rounded-xl pl-9 pr-3.5 py-2.5 text-white text-base sm:text-sm tracking-widest"
                 />
               </div>
             </div>
@@ -1233,10 +1528,10 @@ export default function App() {
   }
 
   const selectedEvent = events.find((e) => e.id === selectedEventId) || events[0];
+  const broadcastEvent = events.find((e) => e.id === broadcastEventId) || null;
   const roPoolOptions = volunteers.filter((v) => v.role.includes('Race Officer') || v.role.includes('Both'));
   const coxPoolOptions = volunteers.filter((v) => v.role.includes('Coxswain') || v.role.includes('Both'));
 
-  // Streamlined 6-Item Top Navigation (Sailing Committee Tab Retired & Merged Into Event Pipeline)
   const navItems = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'pipeline', label: 'Event Pipeline', icon: Compass, badge: awaitingCommitteeCount || events.length },
@@ -1274,7 +1569,7 @@ export default function App() {
     {
       id: 'request',
       title: 'Log New Event Bid',
-      desc: 'Submit a new class request or redirected SCM bid with structured dates and initial boat needs.',
+      desc: 'Submit a new class request or share the zero-PIN public intake link (?bid=new).',
       icon: Plus,
       accent: 'text-amber-400',
       stat: 'UK GDPR Intake Form',
@@ -1282,7 +1577,7 @@ export default function App() {
     {
       id: 'admin',
       title: 'Office & Admin Hub',
-      desc: 'SCM CSV Sync & Export, auto resource templates, DW Coxswain/RO Pool & Role PINs.',
+      desc: 'SCM CSV Sync & Export, auto resource templates, DW Coxswain/RO Pool, Role PINs & GDPR cleanup.',
       icon: Settings,
       accent: 'text-slate-300',
       stat: can.manageAdminHub ? 'Admin Unlocked' : 'View Roster & Sync Status',
@@ -1290,31 +1585,31 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#07111F] text-slate-100 font-sans pb-16">
-      {/* TOP HEADER */}
+    <div className="min-h-screen bg-[#07111F] text-slate-100 font-sans pb-16 overflow-x-hidden">
+      {/* TOP HEADER — Wider Desktop Container (max-w-screen-2xl) */}
       <header className="sticky top-0 z-40 bg-[#0B192C]/95 backdrop-blur border-b border-slate-800 shadow-lg">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+        <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
           <button
             onClick={() => setActiveTab('home')}
-            className="flex items-center gap-3 text-left group"
+            className="flex items-center gap-3 text-left group min-w-0"
           >
-            <RscFlagEmblem className="w-12 h-11" />
-            <div>
+            <RscFlagEmblem className="w-11 h-10" />
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-yellow-400 group-hover:text-yellow-300">
+                <h1 className="text-base sm:text-xl font-extrabold tracking-tight text-yellow-400 group-hover:text-yellow-300 truncate">
                   Rutland Sailing Club
                 </h1>
-                <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 border border-yellow-400/30">
+                <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 border border-yellow-400/30 shrink-0">
                   {APP_VERSION}
                 </span>
               </div>
-              <p className="text-xs sm:text-sm font-medium text-yellow-200/90">
+              <p className="text-xs sm:text-sm font-medium text-yellow-200/90 truncate">
                 Open Events &amp; Fleet Planner
               </p>
             </div>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <div
               className="hidden md:flex items-center gap-1.5 bg-[#091426] border border-slate-700 rounded-xl px-3 py-1.5 text-xs"
               title={`Permissions: ${currentRoleInfo.badge}`}
@@ -1356,7 +1651,7 @@ export default function App() {
 
         {/* NAVIGATION BAR */}
         <nav className={`bg-[#091526] border-t border-slate-800/80 ${mobileMenuOpen ? 'block' : 'hidden md:block'}`}>
-          <div className="max-w-7xl mx-auto px-4 py-1.5 flex flex-col md:flex-row md:items-center gap-1">
+          <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 py-1.5 flex flex-col md:flex-row md:items-center gap-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -1367,7 +1662,7 @@ export default function App() {
                     setActiveTab(item.id);
                     setMobileMenuOpen(false);
                   }}
-                  className={`flex items-center justify-between md:justify-start gap-2 px-3 py-2.5 md:py-2 rounded-lg text-xs lg:text-sm font-semibold transition-all ${
+                  className={`flex items-center justify-between md:justify-start gap-2 px-3 py-2 rounded-lg text-xs lg:text-sm font-semibold transition-all ${
                     isActive
                       ? 'bg-yellow-400 text-slate-950 shadow-sm'
                       : 'text-slate-300 hover:bg-slate-800/80 hover:text-yellow-300'
@@ -1394,7 +1689,7 @@ export default function App() {
       </header>
 
       {/* MAIN CONTENT */}
-      <main className="max-w-7xl mx-auto px-4 pt-6 space-y-6">
+      <main className="max-w-screen-2xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
         {dbStatus === 'error' && (
           <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-sm flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
@@ -1409,31 +1704,31 @@ export default function App() {
         {/* HOME LAUNCHPAD                                                      */}
         {/* =================================================================== */}
         {activeTab === 'home' && (
-          <div className="space-y-6">
-            <div className="bg-gradient-to-r from-[#0E1E36] to-[#13294B] border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
+          <div className="space-y-5">
+            <div className="bg-gradient-to-r from-[#0E1E36] to-[#13294B] border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1 min-w-0">
                 <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">
                   Signed In • {currentRoleInfo.label}
                 </span>
-                <h2 className="text-2xl font-extrabold text-white">
+                <h2 className="text-xl sm:text-2xl font-extrabold text-white">
                   Welcome to the Open Events &amp; Fleet Planner
                 </h2>
-                <p className="text-sm text-slate-300">
+                <p className="text-xs sm:text-sm text-slate-300">
                   Your access scope: <strong className="text-emerald-300">{currentRoleInfo.badge}</strong>. Choose an area below to get started.
                 </p>
               </div>
 
               <div className="grid grid-cols-3 gap-2.5 text-center shrink-0">
-                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-4 py-2.5">
-                  <span className="text-xl font-extrabold text-white block">{events.length}</span>
+                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-3.5 py-2">
+                  <span className="text-lg sm:text-xl font-extrabold text-white block">{events.length}</span>
                   <span className="text-[11px] text-slate-400 font-semibold">Events</span>
                 </div>
-                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-4 py-2.5">
-                  <span className="text-xl font-extrabold text-yellow-400 block">{awaitingCommitteeCount}</span>
+                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-3.5 py-2">
+                  <span className="text-lg sm:text-xl font-extrabold text-yellow-400 block">{awaitingCommitteeCount}</span>
                   <span className="text-[11px] text-slate-400 font-semibold">For Committee</span>
                 </div>
-                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-4 py-2.5">
-                  <span className="text-xl font-extrabold text-emerald-400 block">
+                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-3.5 py-2">
+                  <span className="text-lg sm:text-xl font-extrabold text-emerald-400 block">
                     {readyResourcesCount}/{resources.length}
                   </span>
                   <span className="text-[11px] text-slate-400 font-semibold">Fleet Green</span>
@@ -1448,10 +1743,10 @@ export default function App() {
                   <button
                     key={card.id}
                     onClick={() => setActiveTab(card.id)}
-                    className="bg-[#0E1E36] hover:bg-[#132746] border border-slate-800 hover:border-yellow-400/50 rounded-2xl p-5 text-left transition-all shadow-lg flex flex-col justify-between space-y-4 group"
+                    className="bg-[#0E1E36] hover:bg-[#132746] border border-slate-800 hover:border-yellow-400/50 rounded-2xl p-5 text-left transition-all shadow-lg flex flex-col justify-between space-y-4 group min-w-0"
                   >
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
                         <div className="p-2.5 rounded-xl bg-[#091426] border border-slate-800">
                           <Icon className={`w-5 h-5 ${card.accent}`} />
                         </div>
@@ -1477,20 +1772,19 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* UNIFIED EVENT PIPELINE (STAGES 1 -> 2 UNIFIED -> 3 -> 4 COMMITTEE)  */}
+        {/* TIGHTENED EVENT PIPELINE (v1.9.0 REFINEMENTS)                       */}
         {/* =================================================================== */}
         {activeTab === 'pipeline' && (
-          <div className="space-y-6">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
               <div>
                 <h2 className="text-xl font-bold text-white">Event Pipeline &amp; Sailing Committee Ratification</h2>
-                <p className="text-sm text-slate-400">
+                <p className="text-xs text-slate-400">
                   Signed in as <strong className="text-yellow-300">{currentRoleInfo.label}</strong> ({currentRoleInfo.badge}).
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* Quick Stage Filter Pills */}
                 <div className="flex items-center gap-1 bg-[#0E1E36] p-1 rounded-xl border border-slate-800 text-xs">
                   {[
                     { id: 'all', label: `All (${events.length})` },
@@ -1501,7 +1795,7 @@ export default function App() {
                     <button
                       key={f.id}
                       onClick={() => setPipelineFilter(f.id)}
-                      className={`px-2.5 py-1.5 rounded-lg font-bold transition ${
+                      className={`px-2.5 py-1 rounded-lg font-bold transition ${
                         pipelineFilter === f.id ? 'bg-yellow-400 text-slate-950' : 'text-slate-300 hover:text-white'
                       }`}
                     >
@@ -1512,7 +1806,7 @@ export default function App() {
 
                 <button
                   onClick={() => setActiveTab('request')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold text-xs shadow"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold text-xs shadow"
                 >
                   <Plus className="w-4 h-4" />
                   New Bid
@@ -1520,7 +1814,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-5">
+            <div className="grid grid-cols-1 gap-4">
               {filteredPipelineEvents.map((evt) => {
                 const r = evt.reviews || {};
                 const fd = evt.formDetails || {};
@@ -1529,46 +1823,59 @@ export default function App() {
                 const allocatedAssets = resources.filter((res) => (evt.allocatedResourceIds || []).includes(res.id));
                 const oosAssets = allocatedAssets.filter((a) => a.status === 'out-of-service');
                 const eventClashes = clashMap[evt.id] || [];
+                const load = getEventResourceLoad(evt);
+
                 const functionalDone = r.raceOrganisation === 'approved' && r.facilities === 'approved' && r.coxswains === 'approved';
+                const isStage3Queued = r.openTeamFinal === 'approved' || evt.status === 'Sailing Committee Review';
                 const isConfirmed = evt.status === 'Confirmed';
 
                 return (
-                  <div key={evt.id} className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4">
-                    {/* EVENT HEADER */}
-                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-3 border-b border-slate-800 pb-4">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                            Via: {evt.sourceChannel}
-                          </span>
-                          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-yellow-400/10 text-yellow-300 border border-yellow-400/30">
+                  <div key={evt.id} className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 shadow-lg space-y-3 min-w-0">
+                    {/* ENHANCED EVENT HEADER BAND (REMOVED 'Via:' PILL, BOOSTED EVENT TITLE) */}
+                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-2.5 border-b border-slate-800/90 pb-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 border border-yellow-400/30">
                             RSC Sponsor: {evt.memberCoordinator}
                           </span>
                           {fd.raceFormat && (
-                            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
                               {fd.raceFormat} Format
                             </span>
                           )}
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700">
+                            {evt.classAssoc}
+                          </span>
                         </div>
-                        <h3 className="text-lg font-bold text-white">{evt.title}</h3>
-                        <p className="text-xs text-slate-400">
-                          {evt.classAssoc} • <strong className="text-slate-200">{evt.proposedDates}</strong> ({evt.sessionSlot || 'All Day'}) • Est. <strong className="text-slate-200">{evt.expectedBoats} boats</strong>
+
+                        <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white leading-snug border-l-4 border-yellow-400 pl-2.5 my-1">
+                          {evt.title}
+                        </h3>
+
+                        <p className="text-xs text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-bold text-yellow-300">{evt.proposedDates}</span>
+                          <span>•</span>
+                          <span>{evt.sessionSlot || 'All Day'}</span>
+                          <span>•</span>
+                          <span>Est. <strong className="text-white">{evt.expectedBoats} boats</strong></span>
+                          {evt.organiserName && (
+                            <>
+                              <span>•</span>
+                              <span className="text-slate-400 truncate">
+                                Organiser: <span className="text-slate-200">{evt.organiserName}</span>
+                                {evt.contactEmail ? ` (${evt.contactEmail})` : ''}
+                              </span>
+                            </>
+                          )}
                         </p>
-                        {evt.organiserName && (
-                          <p className="text-xs text-slate-400">
-                            Organiser: <span className="text-slate-200 font-medium">{evt.organiserName}</span>
-                            {evt.organiserPosition ? ` (${evt.organiserPosition})` : ''}
-                            {evt.contactEmail ? ` • ${evt.contactEmail}` : ''}
-                          </p>
-                        )}
                       </div>
 
-                      <div className="flex flex-col items-start md:items-end gap-1.5">
-                        <span className={`px-3 py-1 rounded-full text-xs font-bold border ${STATUS_BADGES[evt.status] || STATUS_BADGES['Initial Review']}`}>
+                      <div className="flex flex-col items-start md:items-end gap-1 shrink-0">
+                        <span className={`px-3 py-1 rounded-full text-xs font-extrabold border ${STATUS_BADGES[evt.status] || STATUS_BADGES['Initial Review']}`}>
                           {evt.status}
                         </span>
-                        <span className="text-xs text-slate-400 flex items-center gap-1">
-                          <Calendar className="w-3.5 h-3.5 text-yellow-400" />
+                        <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                          <Calendar className="w-3 h-3 text-yellow-400" />
                           {evt.calendarState}
                         </span>
                       </div>
@@ -1576,30 +1883,54 @@ export default function App() {
 
                     {/* CLASH / OOS WARNING BANNER */}
                     {(eventClashes.length > 0 || oosAssets.length > 0) && (
-                      <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs space-y-1">
+                      <div className="px-3 py-2 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs space-y-0.5">
                         {eventClashes.map((msg, i) => (
                           <p key={i} className="font-bold flex items-center gap-1.5">
-                            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                             <span>Boat / Date Clash: {msg}</span>
                           </p>
                         ))}
                         {oosAssets.map((a) => (
                           <p key={a.id} className="font-bold flex items-center gap-1.5">
-                            <Wrench className="w-4 h-4 text-rose-400 shrink-0" />
+                            <Wrench className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                             <span>Asset Out of Service: {a.name} ({a.note})</span>
                           </p>
                         ))}
                       </div>
                     )}
 
-                    {/* REQUESTED / HELD ASSETS STRIP */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 bg-[#091426] border border-slate-800/90 rounded-xl px-3.5 py-2.5 text-xs">
+                    {/* UPGRADED RESOURCE LOADING STRIP: REQUESTED vs AVAILABLE ON THESE DATES */}
+                    <div className="bg-[#091426] border border-slate-800/90 rounded-xl px-3.5 py-2.5 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-extrabold text-yellow-400 flex items-center gap-1">
+                            <Anchor className="w-3.5 h-3.5" /> Fleet &amp; Space Load:
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30 font-bold">
+                            Requested: {load.requestedCount} / {load.totalClubCount}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-md font-bold border ${
+                            load.availableCount > 0
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                          }`}>
+                            Available on Dates: {load.availableCount} Free
+                          </span>
+                          {load.heldByOthersCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">
+                              Other Events Hold: {load.heldByOthersCount}
+                            </span>
+                          )}
+                        </div>
+
+                        <button onClick={() => setActiveTab('resources')} className="text-yellow-400 hover:underline font-bold">
+                          Open Fleet &amp; Water Planner →
+                        </button>
+                      </div>
+
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-bold text-yellow-400 flex items-center gap-1 mr-1">
-                          <Anchor className="w-3.5 h-3.5" /> Requested / Held Assets ({allocatedAssets.length}):
-                        </span>
                         {allocatedAssets.length === 0 ? (
-                          <span className="text-slate-500 italic">None allocated</span>
+                          <span className="text-slate-400 italic">No boats or spaces allocated yet — click Fleet &amp; Water Planner to assign.</span>
                         ) : (
                           allocatedAssets.map((a) => (
                             <span
@@ -1617,26 +1948,21 @@ export default function App() {
                           ))
                         )}
                       </div>
-                      <button onClick={() => setActiveTab('resources')} className="text-yellow-400 hover:underline font-bold">
-                        Open Fleet &amp; Water Planner →
-                      </button>
                     </div>
 
-                    {/* =============================================================== */}
-                    {/* STAGE 1 • OPEN TEAM INITIAL QUALIFICATION                       */}
-                    {/* =============================================================== */}
-                    <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    {/* STAGE 1 • OPEN TEAM INITIAL QUALIFICATION (SHORTENED COPY) */}
+                    <div className="bg-[#091426] border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div>
                         <span className="text-[11px] font-bold uppercase tracking-wider text-yellow-400">Stage 1 • Open Team Initial Qualification</span>
                         <p className="text-xs text-slate-300 mt-0.5">
-                          Confirm initial viability to reserve provisional calendar dates &amp; unlock Stage 2 functional reviews.
+                          Confirm initial viability to reserve provisional calendar dates.
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <button
                           disabled={!can.stage1OpenTeam}
                           onClick={() => handleGateUpdate(evt, 'initialOpenTeam', 'approved')}
-                          className={`py-1.5 px-3.5 rounded-lg text-xs font-bold border transition disabled:opacity-35 disabled:cursor-not-allowed ${
+                          className={`py-1.5 px-3 rounded-lg text-xs font-bold border transition disabled:opacity-35 disabled:cursor-not-allowed ${
                             r.initialOpenTeam === 'approved' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-emerald-400'
                           }`}
                         >
@@ -1645,7 +1971,7 @@ export default function App() {
                         <button
                           disabled={!can.stage1OpenTeam}
                           onClick={() => handleGateUpdate(evt, 'initialOpenTeam', 'rejected')}
-                          className={`py-1.5 px-3 rounded-lg text-xs font-bold border transition disabled:opacity-35 disabled:cursor-not-allowed ${
+                          className={`py-1.5 px-2.5 rounded-lg text-xs font-bold border transition disabled:opacity-35 disabled:cursor-not-allowed ${
                             r.initialOpenTeam === 'rejected' ? 'bg-rose-500 text-white border-rose-400' : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-rose-400'
                           }`}
                         >
@@ -1654,13 +1980,11 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* =============================================================== */}
-                    {/* STAGE 2 • UNIFIED FUNCTIONAL REVIEWS (INPUTS + ASSIGN + SIGN-OFF) */}
-                    {/* =============================================================== */}
-                    <div className="space-y-2.5">
+                    {/* STAGE 2 • FUNCTIONAL REVIEWS (SHORTENED HEADING) */}
+                    <div className="space-y-2">
                       <div className="flex items-center justify-between px-1">
                         <span className="text-xs font-extrabold uppercase tracking-wider text-sky-400">
-                          Stage 2 • Functional Reviews (Inputs, Lead Assignments &amp; Sign-Off)
+                          Stage 2 • Functional Reviews
                         </span>
                         {functionalDone && (
                           <span className="text-xs font-bold text-emerald-400 flex items-center gap-1">
@@ -1669,23 +1993,23 @@ export default function App() {
                         )}
                       </div>
 
-                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
                         {/* CARD 1: RACE ORGANISATION */}
-                        <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3 text-xs">
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                        <div className="bg-[#091426] border border-slate-800 rounded-xl p-3 flex flex-col justify-between space-y-2.5 text-xs min-w-0">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
                               <span className="font-extrabold text-sky-400 flex items-center gap-1.5 text-sm">
                                 <Flag className="w-4 h-4" /> Race Organisation
                               </span>
-                              {!can.stage2RaceOrg && <Lock className="w-3.5 h-3.5 text-slate-500" title="Scoped to Race Org Lead (RSC-RACE)" />}
+                              {!can.stage2RaceOrg && <Lock className="w-3.5 h-3.5 text-slate-500" />}
                             </div>
 
-                            <div className="space-y-1 text-slate-300">
+                            <div className="space-y-0.5 text-slate-300">
                               <p>Class Own RO: <strong>{fd.bringRaceOfficer || 'TBC'}</strong> • Share Fleet: <strong>{fd.willingToShare || 'TBC'}</strong></p>
                               <p className="text-slate-400">Entries: {fd.handleEntriesRegistration || 'TBC'} • Club Results: {fd.needClubResults || 'TBC'}</p>
                             </div>
 
-                            <div className="pt-1">
+                            <div className="pt-0.5">
                               <label className="block text-[11px] font-bold text-slate-400 mb-1">
                                 Assigned Race Officer / OOD:
                               </label>
@@ -1695,7 +2019,7 @@ export default function App() {
                                 placeholder="Select or type RO / OOD name..."
                                 value={fa.assignedRoOrOod || ''}
                                 onChange={(e) => handleUpdateFunctionalAssignment(evt, 'assignedRoOrOod', e.target.value)}
-                                className="w-full bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs disabled:opacity-50"
+                                className="w-full bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-base sm:text-xs disabled:opacity-50"
                               />
                               <datalist id={`ro-list-${evt.id}`}>
                                 <option value="Visiting Class RO" />
@@ -1706,7 +2030,7 @@ export default function App() {
                             </div>
                           </div>
 
-                          <div className="flex gap-2 pt-1">
+                          <div className="flex gap-2">
                             <button
                               disabled={r.initialOpenTeam !== 'approved' || !can.stage2RaceOrg}
                               onClick={() => handleGateUpdate(evt, 'raceOrganisation', 'approved')}
@@ -1729,21 +2053,21 @@ export default function App() {
                         </div>
 
                         {/* CARD 2: COXSWAINS & ON-WATER SAFETY */}
-                        <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3 text-xs">
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                        <div className="bg-[#091426] border border-slate-800 rounded-xl p-3 flex flex-col justify-between space-y-2.5 text-xs min-w-0">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
                               <span className="font-extrabold text-emerald-400 flex items-center gap-1.5 text-sm">
                                 <LifeBuoy className="w-4 h-4" /> Coxswains &amp; Safety
                               </span>
-                              {!can.stage2Coxswains && <Lock className="w-3.5 h-3.5 text-slate-500" title="Scoped to Bosun / Coxswains (RSC-COX)" />}
+                              {!can.stage2Coxswains && <Lock className="w-3.5 h-3.5 text-slate-500" />}
                             </div>
 
-                            <div className="space-y-1 text-slate-300">
+                            <div className="space-y-0.5 text-slate-300">
                               <p>Class Bringing RIBs: <strong>{fd.bringRibs || 'TBC'}</strong> • Helpers: <strong>{fd.volunteerHelpers || 'TBC'}</strong></p>
                               <p className="text-slate-400">Club Boats Held: <strong>{allocatedAssets.filter((a) => a.category === 'On-Water Fleet').length} on-water assets</strong></p>
                             </div>
 
-                            <div className="pt-1">
+                            <div className="pt-0.5">
                               <label className="block text-[11px] font-bold text-slate-400 mb-1">
                                 Lead DW Coxswain / Safety Lead:
                               </label>
@@ -1753,7 +2077,7 @@ export default function App() {
                                 placeholder="Select or type Lead Coxswain..."
                                 value={fa.leadCoxswain || ''}
                                 onChange={(e) => handleUpdateFunctionalAssignment(evt, 'leadCoxswain', e.target.value)}
-                                className="w-full bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs disabled:opacity-50"
+                                className="w-full bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-base sm:text-xs disabled:opacity-50"
                               />
                               <datalist id={`cox-list-${evt.id}`}>
                                 {coxPoolOptions.map((v) => (
@@ -1763,7 +2087,7 @@ export default function App() {
                             </div>
                           </div>
 
-                          <div className="flex gap-2 pt-1">
+                          <div className="flex gap-2">
                             <button
                               disabled={r.initialOpenTeam !== 'approved' || !can.stage2Coxswains}
                               onClick={() => handleGateUpdate(evt, 'coxswains', 'approved')}
@@ -1786,21 +2110,21 @@ export default function App() {
                         </div>
 
                         {/* CARD 3: FACILITIES & GALLEY */}
-                        <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3 text-xs">
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                        <div className="bg-[#091426] border border-slate-800 rounded-xl p-3 flex flex-col justify-between space-y-2.5 text-xs min-w-0">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
                               <span className="font-extrabold text-amber-400 flex items-center gap-1.5 text-sm">
                                 <Utensils className="w-4 h-4" /> Facilities &amp; Galley
                               </span>
-                              {!can.stage2Facilities && <Lock className="w-3.5 h-3.5 text-slate-500" title="Scoped to Facilities Lead (RSC-FAC)" />}
+                              {!can.stage2Facilities && <Lock className="w-3.5 h-3.5 text-slate-500" />}
                             </div>
 
-                            <div className="space-y-1 text-slate-300">
+                            <div className="space-y-0.5 text-slate-300">
                               <p className="truncate" title={fd.eveningDining}>Dining: <strong>{fd.eveningDining || 'TBC'}</strong></p>
                               <p className="text-slate-400">Accomm: {fd.accommodationInterest || 'TBC'} • Waive Restrictions: {fd.waiveRestrictionsForRsc || 'TBC'}</p>
                             </div>
 
-                            <div className="pt-1">
+                            <div className="pt-0.5">
                               <label className="block text-[11px] font-bold text-slate-400 mb-1">
                                 Facilities / Galley / Campervan Plan:
                               </label>
@@ -1809,12 +2133,12 @@ export default function App() {
                                 placeholder="e.g. Galley lunch + 15 campervan bays OK"
                                 value={fa.facilitiesPlanNote || ''}
                                 onChange={(e) => handleUpdateFunctionalAssignment(evt, 'facilitiesPlanNote', e.target.value)}
-                                className="w-full bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs disabled:opacity-50"
+                                className="w-full bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-base sm:text-xs disabled:opacity-50"
                               />
                             </div>
                           </div>
 
-                          <div className="flex gap-2 pt-1">
+                          <div className="flex gap-2">
                             <button
                               disabled={r.initialOpenTeam !== 'approved' || !can.stage2Facilities}
                               onClick={() => handleGateUpdate(evt, 'facilities', 'approved')}
@@ -1838,45 +2162,47 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* =============================================================== */}
-                    {/* STAGE 3 & STAGE 4 • OPEN TEAM SIGN-OFF + SAILING COMMITTEE RATIFICATION */}
-                    {/* =============================================================== */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                    {/* STAGE 3 & STAGE 4 (FIXED STAGE 3 BUTTON COLOUR & ACCURATE STATUS LABEL) */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                       {/* STAGE 3: OPEN TEAM FINAL SIGN-OFF */}
-                      <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3">
+                      <div className="bg-[#091426] border border-slate-800 rounded-xl p-3 flex flex-col justify-between space-y-2.5">
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-400">Stage 3 • Open Team Sign-Off</span>
                             <p className="text-sm font-bold text-white mt-0.5">Submit to Sailing Committee</p>
-                            <p className="text-xs text-slate-400 mt-0.5">Requires all 3 Stage 2 functional reviews accepted.</p>
+                            <p className="text-xs text-slate-400">Requires all 3 Stage 2 functional reviews accepted.</p>
                           </div>
-                          <div className="text-right text-xs">
+                          <div className="text-right text-xs shrink-0">
                             <span className="text-slate-400 block">Proj. Surplus</span>
                             <span className="font-extrabold text-emerald-400">£{pnl.netSurplus.toLocaleString()}</span>
                             <span className="text-[11px] text-yellow-300 block">BE: {pnl.breakEvenBoats} boats</span>
                           </div>
                         </div>
 
-                        {r.sailingCommittee === 'approved' || evt.status === 'Sailing Committee Review' ? (
-                          <div className="py-2 px-3 rounded-lg bg-indigo-500/15 border border-indigo-500/40 text-indigo-200 text-xs font-bold text-center">
-                            {r.sailingCommittee === 'approved' ? 'Submitted & Ratified ✓' : 'Queued for Stage 4 Committee Ratification →'}
+                        {isConfirmed ? (
+                          <div className="py-1.5 px-3 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-extrabold text-center">
+                            Submitted &amp; Ratified by Committee ✓
+                          </div>
+                        ) : isStage3Queued ? (
+                          <div className="py-1.5 px-3 rounded-lg bg-emerald-500 text-slate-950 border border-emerald-400 text-xs font-extrabold text-center shadow-sm">
+                            Queued for Sailing Committee ✓
                           </div>
                         ) : (
                           <button
                             disabled={!functionalDone || !can.stage3OpenTeamFinal}
                             onClick={() => handleGateUpdate(evt, 'openTeamFinal', 'approved')}
-                            className="w-full py-2 px-3 rounded-lg text-xs font-extrabold bg-yellow-400 text-slate-950 hover:bg-yellow-300 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition"
+                            className="w-full py-2 px-3 rounded-lg text-xs font-extrabold bg-yellow-400 text-slate-950 hover:bg-yellow-300 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition shadow-sm"
                           >
                             Approve &amp; Queue for Sailing Committee
                           </button>
                         )}
                       </div>
 
-                      {/* STAGE 4: SAILING COMMITTEE FINAL RATIFICATION (INLINE) */}
-                      <div className={`rounded-xl p-3.5 flex flex-col justify-between space-y-3 border ${
+                      {/* STAGE 4: SAILING COMMITTEE FINAL RATIFICATION */}
+                      <div className={`rounded-xl p-3 flex flex-col justify-between space-y-2.5 border ${
                         isConfirmed
                           ? 'bg-emerald-950/30 border-emerald-500/40'
-                          : evt.status === 'Sailing Committee Review' || evt.status === 'Open Team Approved'
+                          : isStage3Queued
                           ? 'bg-[#10233F] border-yellow-400/50'
                           : 'bg-[#091426] border-slate-800'
                       }`}>
@@ -1887,29 +2213,40 @@ export default function App() {
                           <p className="text-sm font-bold text-white mt-0.5">
                             {isConfirmed ? 'Calendar Dates & Fleet Confirmed' : 'Final Calendar & Resource Lock'}
                           </p>
-                          <p className="text-xs text-slate-400 mt-0.5">
+                          <p className="text-xs text-slate-400">
                             {isConfirmed
-                              ? 'Ready for Kirsty to export to SCM and hand over to Weekend Race & Safety Control.'
+                              ? 'Confirmed in calendar. Open Broadcast Studio to publish sailor microsite.'
                               : 'Converts provisional holds into confirmed dates & locked boat allocations.'}
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             disabled={!functionalDone || !can.stage4SailingCommittee}
                             onClick={() => handleGateUpdate(evt, 'sailingCommittee', 'approved')}
-                            className={`flex-1 py-2 px-3 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1.5 disabled:opacity-35 disabled:cursor-not-allowed ${
+                            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1.5 disabled:opacity-35 disabled:cursor-not-allowed ${
                               isConfirmed ? 'bg-emerald-500 text-slate-950' : 'bg-yellow-400 hover:bg-yellow-300 text-slate-950 shadow'
                             }`}
                           >
                             <CheckCircle2 className="w-4 h-4" />
                             {isConfirmed ? 'Confirmed in Calendar ✓' : 'Ratify & Confirm Dates'}
                           </button>
+
+                          {isConfirmed && (
+                            <button
+                              type="button"
+                              onClick={() => { setBroadcastEventId(evt.id); setBroadcastTab('press'); }}
+                              className="py-1.5 px-3 rounded-lg text-xs font-extrabold bg-sky-500 hover:bg-sky-400 text-slate-950 flex items-center gap-1 shadow"
+                            >
+                              <Megaphone className="w-3.5 h-3.5" /> Microsite &amp; Broadcast
+                            </button>
+                          )}
+
                           {!isConfirmed && (
                             <button
                               disabled={!functionalDone || !can.stage4SailingCommittee}
                               onClick={() => handleGateUpdate(evt, 'sailingCommittee', 'rejected')}
-                              className="py-2 px-3 rounded-lg text-xs font-bold bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 transition disabled:opacity-35 disabled:cursor-not-allowed"
+                              className="py-1.5 px-3 rounded-lg text-xs font-bold bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 transition disabled:opacity-35 disabled:cursor-not-allowed"
                             >
                               Decline
                             </button>
@@ -1918,26 +2255,12 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* NOTES & UK GDPR PURGE FOOTER */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
-                      {evt.notes ? (
-                        <p className="text-xs text-slate-300 bg-slate-900/80 px-3 py-2 rounded-lg border border-slate-800 flex-1">
-                          <strong className="text-yellow-400">Notes:</strong> {evt.notes}
-                        </p>
-                      ) : (
-                        <div />
-                      )}
-
-                      {!evt.gdprPurged && evt.contactEmail && can.gdprPurge && (
-                        <button
-                          onClick={() => handleGdprPurgeContact(evt.id)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700 shrink-0"
-                        >
-                          <UserX className="w-3.5 h-3.5 text-amber-400" />
-                          GDPR Purge Organiser
-                        </button>
-                      )}
-                    </div>
+                    {/* NOTES (GDPR PURGE MOVED TO ADMIN HUB & POST-EVENT ONLY TO DECLUTTER ACTIVE BIDS) */}
+                    {evt.notes && (
+                      <p className="text-xs text-slate-300 bg-slate-900/80 px-3 py-1.5 rounded-lg border border-slate-800">
+                        <strong className="text-yellow-400">Notes:</strong> {evt.notes}
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -1949,17 +2272,16 @@ export default function App() {
         {/* FLEET & WATER PLANNER (3-STEP LIFECYCLE + MATRIX + CALENDAR VIEW)   */}
         {/* =================================================================== */}
         {activeTab === 'resources' && (
-          <div className="space-y-6">
+          <div className="space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-white">Fleet &amp; Water Planner</h2>
-                <p className="text-sm text-slate-400">
+                <p className="text-xs sm:text-sm text-slate-400">
                   Set up club assets, maintain readiness, and view allocations across Matrix or Calendar views.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* MATRIX vs CALENDAR VIEW TOGGLE */}
                 <div className="flex items-center gap-1 bg-[#0E1E36] p-1 rounded-xl border border-yellow-400/40 text-xs">
                   <button
                     onClick={() => setPlannerViewMode('matrix')}
@@ -1979,7 +2301,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* EVENT FILTER */}
                 <div className="flex items-center gap-1 bg-[#0E1E36] p-1 rounded-xl border border-slate-800 text-xs">
                   {[
                     { id: 'all', label: 'All' },
@@ -2000,7 +2321,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* 3-STEP FLEET LIFECYCLE GUIDED STRIP (1. SET UP -> 2. MAINTAIN -> 3. SEE & ALLOCATE) */}
+            {/* 3-STEP FLEET LIFECYCLE GUIDED STRIP */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <button
                 type="button"
@@ -2049,26 +2370,23 @@ export default function App() {
               </button>
             </div>
 
-            {/* OPTIONAL ADD ASSET BAR (TOGGLED FROM STEP 1 OR SHOWN BELOW) */}
             {showAddAssetBar && can.manageResources && (
               <form onSubmit={handleAddResource} className="bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-4 flex flex-col sm:flex-row gap-2 items-center text-xs shadow-lg">
                 <span className="font-bold text-yellow-400 whitespace-nowrap">+ Add Club Asset / Space:</span>
-                <input required placeholder="e.g. Safety RIB 5, Training Room" value={newResName} onChange={(e) => setNewResName(e.target.value)} className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                <select value={newResCategory} onChange={(e) => setNewResCategory(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white">
+                <input required placeholder="e.g. Safety RIB 5, Training Room" value={newResName} onChange={(e) => setNewResName(e.target.value)} className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
+                <select value={newResCategory} onChange={(e) => setNewResCategory(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs">
                   <option value="On-Water Fleet">On-Water Fleet</option>
                   <option value="Club Training Fleet">Club Training Fleet</option>
                   <option value="Ashore & Facilities">Ashore &amp; Facilities</option>
                 </select>
-                <input placeholder="Lead Role" value={newResOwner} onChange={(e) => setNewResOwner(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
+                <input placeholder="Lead Role" value={newResOwner} onChange={(e) => setNewResOwner(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
                 <button type="submit" className="w-full sm:w-auto px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold">
                   Save Asset
                 </button>
               </form>
             )}
 
-            {/* =============================================================== */}
-            {/* VIEW A: CALENDAR VIEW (NEW IN v1.8.0)                           */}
-            {/* =============================================================== */}
+            {/* VIEW A: CALENDAR VIEW */}
             {plannerViewMode === 'calendar' && (
               <div className="space-y-4">
                 <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2084,10 +2402,10 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Quick Jump to Event Months */}
                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="text-slate-400 font-semibold mr-1">Jump to:</span>
                     {[
+                      { ym: '2027-02', label: 'Feb 27' },
                       { ym: '2027-04', label: 'Apr 27' },
                       { ym: '2027-05', label: 'May 27' },
                       { ym: '2027-06', label: 'Jun 27' },
@@ -2106,7 +2424,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* MONTH GRID */}
                 <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 shadow-lg overflow-x-auto">
                   <div className="min-w-[680px]">
                     <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-extrabold uppercase text-slate-400 pb-2">
@@ -2122,7 +2439,7 @@ export default function App() {
                     <div className="grid grid-cols-7 gap-1.5">
                       {calendarDays.map((cell, idx) => {
                         if (!cell) {
-                          return <div key={`empty-${idx}`} className="min-h-[96px] rounded-xl bg-[#091426]/40 border border-slate-800/40" />;
+                          return <div key={`empty-${idx}`} className="min-h-[92px] rounded-xl bg-[#091426]/40 border border-slate-800/40" />;
                         }
 
                         const uniqueAssetIds = new Set();
@@ -2136,7 +2453,7 @@ export default function App() {
                             type="button"
                             key={cell.iso}
                             onClick={() => setSelectedCalendarDate(cell.iso)}
-                            className={`min-h-[96px] rounded-xl p-2 text-left border flex flex-col justify-between transition ${
+                            className={`min-h-[92px] rounded-xl p-2 text-left border flex flex-col justify-between transition ${
                               isSelected
                                 ? 'bg-[#13294B] border-yellow-400 ring-1 ring-yellow-400'
                                 : cell.dayEvents.length > 0
@@ -2182,7 +2499,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* SELECTED DAY BREAKDOWN DRAWER */}
                 {selectedCalendarDate && (() => {
                   const dayCell = calendarDays.find((c) => c && c.iso === selectedCalendarDate);
                   const dayEvents = dayCell?.dayEvents || [];
@@ -2253,9 +2569,7 @@ export default function App() {
               </div>
             )}
 
-            {/* =============================================================== */}
-            {/* VIEW B: INTERACTIVE RESOURCE MATRIX                             */}
-            {/* =============================================================== */}
+            {/* VIEW B: INTERACTIVE RESOURCE MATRIX */}
             {plannerViewMode === 'matrix' && (
               <>
                 <div className="flex flex-wrap items-center gap-4 text-xs bg-[#0E1E36] border border-slate-800 rounded-xl px-4 py-2.5">
@@ -2277,9 +2591,9 @@ export default function App() {
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-[#091426] border-b border-slate-800 text-slate-300">
-                          <th className="py-3.5 px-4 font-extrabold uppercase tracking-wider min-w-[230px]">Club Asset &amp; Readiness</th>
+                          <th className="py-3 px-4 font-extrabold uppercase tracking-wider min-w-[230px]">Club Asset &amp; Readiness</th>
                           {matrixEvents.map((ev) => (
-                            <th key={ev.id} className="py-3.5 px-3 text-center border-l border-slate-800/80 min-w-[165px]">
+                            <th key={ev.id} className="py-3 px-3 text-center border-l border-slate-800/80 min-w-[165px]">
                               <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border mb-1 ${STATUS_BADGES[ev.status] || STATUS_BADGES['Initial Review']}`}>
                                 {ev.status === 'Confirmed' ? 'CONFIRMED' : 'PROVISIONAL'}
                               </span>
@@ -2294,7 +2608,7 @@ export default function App() {
                       <tbody className="divide-y divide-slate-800/80">
                         {resources.map((res) => (
                           <tr key={res.id} className="hover:bg-slate-800/30">
-                            <td className="py-3 px-4">
+                            <td className="py-2.5 px-4">
                               <div className="flex items-start justify-between gap-2">
                                 <div>
                                   <span className="text-[10px] font-bold uppercase text-slate-400 block">{res.category}</span>
@@ -2307,7 +2621,7 @@ export default function App() {
                                 )}
                               </div>
 
-                              <div className="flex items-center gap-1 mt-1.5">
+                              <div className="flex items-center gap-1 mt-1">
                                 {[
                                   { id: 'ready', label: 'Green', active: 'bg-emerald-500 text-slate-950' },
                                   { id: 'restricted', label: 'Amber', active: 'bg-amber-400 text-slate-950' },
@@ -2328,7 +2642,7 @@ export default function App() {
 
                               {editingNoteId === res.id && can.manageResources ? (
                                 <div className="flex gap-1 mt-1.5">
-                                  <input value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} className="flex-1 bg-[#091426] border border-slate-700 rounded px-2 py-1 text-[11px] text-white" />
+                                  <input value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} className="flex-1 bg-[#091426] border border-slate-700 rounded px-2 py-1 text-base sm:text-[11px] text-white" />
                                   <button onClick={() => handleSaveResourceNote(res.id)} className="px-2 py-1 rounded bg-emerald-500 text-slate-950 font-bold text-[10px]">
                                     Save
                                   </button>
@@ -2356,7 +2670,7 @@ export default function App() {
                                 <td
                                   key={ev.id}
                                   onClick={() => handleToggleAllocation(ev, res.id)}
-                                  className={`py-3 px-3 text-center border-l border-slate-800/80 select-none ${can.manageResources ? 'cursor-pointer' : 'cursor-default'}`}
+                                  className={`py-2.5 px-3 text-center border-l border-slate-800/80 select-none ${can.manageResources ? 'cursor-pointer' : 'cursor-default'}`}
                                 >
                                   {isAllocated ? (
                                     <div
@@ -2412,13 +2726,13 @@ export default function App() {
         {/* EVENT P&L SIMULATOR                                                 */}
         {/* =================================================================== */}
         {activeTab === 'finance' && selectedEvent && (
-          <div className="space-y-6">
+          <div className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-white">Event Financial &amp; Break-Even Simulator</h2>
-                <p className="text-sm text-slate-400">Live P&amp;L modelling synced to Cloud Firestore.</p>
+                <p className="text-xs sm:text-sm text-slate-400">Live P&amp;L modelling synced to Cloud Firestore.</p>
               </div>
-              <select value={selectedEvent.id} onChange={(e) => setSelectedEventId(e.target.value)} className="bg-[#0E1E36] border border-slate-700 text-white text-sm rounded-xl px-3.5 py-2 font-semibold">
+              <select value={selectedEvent.id} onChange={(e) => setSelectedEventId(e.target.value)} className="bg-[#0E1E36] border border-slate-700 text-white text-base sm:text-sm rounded-xl px-3.5 py-2 font-semibold">
                 {events.map((ev) => (
                   <option key={ev.id} value={ev.id}>{ev.title}</option>
                 ))}
@@ -2447,7 +2761,7 @@ export default function App() {
                       ].map((item) => (
                         <div key={item.key}>
                           <label className="block text-xs text-slate-400 mb-1">{item.label}</label>
-                          <input type="number" value={f[item.key] || 0} onChange={(e) => updateFin(item.key, e.target.value)} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
+                          <input type="number" value={f[item.key] || 0} onChange={(e) => updateFin(item.key, e.target.value)} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold text-base sm:text-sm" />
                         </div>
                       ))}
                     </div>
@@ -2488,13 +2802,23 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* NEW EVENT BID FORM (WITH STRUCTURED START/END DATE PICKERS)         */}
+        {/* NEW EVENT BID FORM + PUBLIC INTAKE LINK SHARER                      */}
         {/* =================================================================== */}
         {activeTab === 'request' && (
-          <div className="max-w-3xl mx-auto bg-[#0E1E36] border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
-            <div className="border-b border-slate-800 pb-4">
-              <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">Redirected SCM / Website Intake</span>
-              <h2 className="text-xl font-bold text-white mt-0.5">RSC — New Open Event Bid Form</h2>
+          <div className="max-w-3xl mx-auto bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">Redirected SCM / Website Intake</span>
+                <h2 className="text-xl font-bold text-white mt-0.5">RSC — New Open Event Bid Form</h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => copyTextHelper(`${window.location.origin}${window.location.pathname}?bid=new`, 'public-bid-url')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#091426] hover:bg-slate-800 border border-yellow-400/40 text-yellow-300 text-xs font-extrabold shrink-0"
+              >
+                {copiedKey === 'public-bid-url' ? <><Check className="w-3.5 h-3.5 text-emerald-400" /> Public Form Link Copied!</> : <><Globe className="w-3.5 h-3.5" /> Copy Zero-PIN Public Bid Link</>}
+              </button>
             </div>
 
             {requestSubmitted ? (
@@ -2504,47 +2828,47 @@ export default function App() {
                 <p className="text-xs text-slate-300">Routing to Event Pipeline...</p>
               </div>
             ) : (
-              <form onSubmit={handleCreateEventRequest} className="space-y-5 text-sm">
+              <form onSubmit={handleCreateEventRequest} className="space-y-4 text-sm">
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-sky-400">1. Organiser &amp; Class Details</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Name of Organiser *</label>
-                      <input required placeholder="Full name" value={requestForm.organiserName} onChange={(e) => setRequestForm({ ...requestForm, organiserName: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
+                      <input required placeholder="Full name" value={requestForm.organiserName} onChange={(e) => setRequestForm({ ...requestForm, organiserName: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-base sm:text-sm" />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Contact Email / Phone *</label>
-                      <input required placeholder="email@class.org / 07700..." value={requestForm.contactEmail} onChange={(e) => setRequestForm({ ...requestForm, contactEmail: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
+                      <input required placeholder="email@class.org / 07700..." value={requestForm.contactEmail} onChange={(e) => setRequestForm({ ...requestForm, contactEmail: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-base sm:text-sm" />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Class Represented *</label>
-                      <input required placeholder="e.g. Solo, RS Aero, Fireball" value={requestForm.classAssoc} onChange={(e) => setRequestForm({ ...requestForm, classAssoc: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
+                      <input required placeholder="e.g. Solo, RS Aero, Fireball" value={requestForm.classAssoc} onChange={(e) => setRequestForm({ ...requestForm, classAssoc: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-base sm:text-sm" />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Position within Class *</label>
-                      <input required placeholder="e.g. Fixtures Secretary" value={requestForm.organiserPosition} onChange={(e) => setRequestForm({ ...requestForm, organiserPosition: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
+                      <input required placeholder="e.g. Fixtures Secretary" value={requestForm.organiserPosition} onChange={(e) => setRequestForm({ ...requestForm, organiserPosition: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-base sm:text-sm" />
                     </div>
                   </div>
                 </div>
 
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-400">2. Event Dates, Fleet Size &amp; Rutland Member Support</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Event Name *</label>
-                      <input required placeholder="e.g. UK National Championships 2027" value={requestForm.title} onChange={(e) => setRequestForm({ ...requestForm, title: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
+                      <input required placeholder="e.g. UK National Championships 2027" value={requestForm.title} onChange={(e) => setRequestForm({ ...requestForm, title: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-base sm:text-sm" />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Start Date (Plots on Calendar) *</label>
-                      <input type="date" required value={requestForm.startDate} onChange={(e) => setRequestForm({ ...requestForm, startDate: e.target.value, endDate: requestForm.endDate || e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
+                      <input type="date" required value={requestForm.startDate} onChange={(e) => setRequestForm({ ...requestForm, startDate: e.target.value, endDate: requestForm.endDate || e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-base sm:text-sm" />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">End Date *</label>
-                      <input type="date" required value={requestForm.endDate} onChange={(e) => setRequestForm({ ...requestForm, endDate: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
+                      <input type="date" required value={requestForm.endDate} onChange={(e) => setRequestForm({ ...requestForm, endDate: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-base sm:text-sm" />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Session Window</label>
-                      <select value={requestForm.sessionSlot} onChange={(e) => setRequestForm({ ...requestForm, sessionSlot: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white">
+                      <select value={requestForm.sessionSlot} onChange={(e) => setRequestForm({ ...requestForm, sessionSlot: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-base sm:text-sm">
                         <option value="All Day">All Day / Full Weekend</option>
                         <option value="AM">Morning Session (AM)</option>
                         <option value="PM">Afternoon Session (PM)</option>
@@ -2552,18 +2876,18 @@ export default function App() {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Estimated Boats *</label>
-                      <input type="number" required value={requestForm.expectedBoats} onChange={(e) => setRequestForm({ ...requestForm, expectedBoats: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
+                      <input type="number" required value={requestForm.expectedBoats} onChange={(e) => setRequestForm({ ...requestForm, expectedBoats: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2 text-white text-base sm:text-sm" />
                     </div>
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-yellow-300 mb-1">Rutland Member Sponsor (Coordinator) *</label>
-                      <input required placeholder="Name of Rutland SC member sponsor" value={requestForm.memberCoordinator} onChange={(e) => setRequestForm({ ...requestForm, memberCoordinator: e.target.value })} className="w-full bg-[#091426] border border-yellow-400/50 rounded-xl px-3.5 py-2.5 text-white" />
+                      <input required placeholder="Name of Rutland SC member sponsor" value={requestForm.memberCoordinator} onChange={(e) => setRequestForm({ ...requestForm, memberCoordinator: e.target.value })} className="w-full bg-[#091426] border border-yellow-400/50 rounded-xl px-3.5 py-2 text-white text-base sm:text-sm" />
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-2.5 pt-2 border-t border-slate-800">
+                <div className="space-y-2 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-400">Initial Club Boats &amp; Facilities Requested</h3>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-1.5">
                     {resources.map((res) => {
                       const selected = (requestForm.requestedResourceIds || []).includes(res.id);
                       return (
@@ -2571,7 +2895,7 @@ export default function App() {
                           type="button"
                           key={res.id}
                           onClick={() => toggleRequestedResource(res.id)}
-                          className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                          className={`px-3 py-1 rounded-full text-xs font-bold border transition ${
                             selected ? 'bg-yellow-400 text-slate-950 border-yellow-300' : 'bg-[#091426] text-slate-300 border-slate-700 hover:border-slate-500'
                           }`}
                         >
@@ -2582,7 +2906,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[#091426] border border-slate-700/80 space-y-2">
+                <div className="p-3 rounded-xl bg-[#091426] border border-slate-700/80 space-y-1.5">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-400">
                     <ShieldCheck className="w-4 h-4" />
                     <span>UK GDPR &amp; Rutland Sailing Club Data Privacy Notice</span>
@@ -2598,7 +2922,7 @@ export default function App() {
                   </label>
                 </div>
 
-                <button type="submit" className="w-full py-3 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold text-sm shadow-lg flex items-center justify-center gap-2">
+                <button type="submit" className="w-full py-2.5 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold text-sm shadow-lg flex items-center justify-center gap-2">
                   <Send className="w-4 h-4" />
                   Submit Open Event Bid
                 </button>
@@ -2608,16 +2932,16 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* OFFICE & ADMIN HUB (SCM SYNC + ROSTER POOL + ROLE PIN MANAGER)      */}
+        {/* OFFICE & ADMIN HUB (SCM SYNC + POOL + ROLE PINS + GDPR RETENTION)   */}
         {/* =================================================================== */}
         {activeTab === 'admin' && (
-          <div className="space-y-6">
+          <div className="space-y-5">
             <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">Back-Office &amp; Club Administration</span>
                 <h2 className="text-xl font-bold text-white mt-0.5">Office &amp; Admin Hub</h2>
-                <p className="text-sm text-slate-400 mt-1">
-                  Manage Sail Club Manager CSV syncs, recurring fixture templates, the DW Coxswain/RO Pool, and Role PIN assignments.
+                <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                  Manage Sail Club Manager CSV syncs, recurring fixture templates, the DW Coxswain/RO Pool, Role PINs, and UK GDPR retention.
                 </p>
               </div>
 
@@ -2626,13 +2950,14 @@ export default function App() {
                   { id: 'scm', label: 'SCM Sync & Templates', icon: ArrowLeftRight },
                   { id: 'pool', label: `Coxswain & RO Pool (${volunteers.length})`, icon: LifeBuoy },
                   { id: 'pins', label: 'Role PINs & Access', icon: KeyRound },
+                  { id: 'gdpr', label: 'UK GDPR Retention', icon: UserX },
                 ].map((sub) => {
                   const SubIcon = sub.icon;
                   return (
                     <button
                       key={sub.id}
                       onClick={() => setAdminSubTab(sub.id)}
-                      className={`flex items-center gap-1.5 px-3 py-2 rounded-lg font-bold transition ${
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition ${
                         adminSubTab === sub.id ? 'bg-yellow-400 text-slate-950' : 'text-slate-300 hover:text-white'
                       }`}
                     >
@@ -2645,7 +2970,7 @@ export default function App() {
             </div>
 
             {adminSubTab === 'scm' && (
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="px-3 py-1.5 rounded-xl bg-[#091426] border border-slate-700 text-xs text-slate-300">
                     <strong>Last SCM Sync:</strong>{' '}
@@ -2717,7 +3042,7 @@ export default function App() {
                     </label>
 
                     <div className="lg:col-span-2 flex flex-col justify-between space-y-2">
-                      <textarea rows={5} placeholder="Or paste raw CSV text directly from SCM..." value={scmCsvText} onChange={(e) => setScmCsvText(e.target.value)} className="w-full flex-1 bg-[#091426] border border-slate-700 rounded-xl p-3 text-xs font-mono text-slate-200" />
+                      <textarea rows={5} placeholder="Or paste raw CSV text directly from SCM..." value={scmCsvText} onChange={(e) => setScmCsvText(e.target.value)} className="w-full flex-1 bg-[#091426] border border-slate-700 rounded-xl p-3 text-base sm:text-xs font-mono text-slate-200" />
                       <div className="flex justify-end">
                         <button
                           type="button"
@@ -2824,8 +3149,8 @@ export default function App() {
                   {can.manageAdminHub && (
                     <form onSubmit={handleAddScmTemplate} className="pt-3 border-t border-slate-800 space-y-3 text-xs">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input required placeholder="Match Keyword (e.g. Junior Week)" value={newTplKeyword} onChange={(e) => setNewTplKeyword(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                        <input required placeholder="Template Name" value={newTplLabel} onChange={(e) => setNewTplLabel(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
+                        <input required placeholder="Match Keyword (e.g. Junior Week)" value={newTplKeyword} onChange={(e) => setNewTplKeyword(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
+                        <input required placeholder="Template Name" value={newTplLabel} onChange={(e) => setNewTplLabel(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
                         <button type="submit" className="bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold rounded-lg px-4 py-2">+ Save Template Rule</button>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -2867,15 +3192,15 @@ export default function App() {
                 {showAddVol && can.managePool && (
                   <form onSubmit={handleSaveNewVolunteer} className="bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-5 space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-sm">
-                      <input required placeholder="Full Name" value={volForm.name} onChange={(e) => setVolForm({ ...volForm, name: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                      <select value={volForm.role} onChange={(e) => setVolForm({ ...volForm, role: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white">
+                      <input required placeholder="Full Name" value={volForm.name} onChange={(e) => setVolForm({ ...volForm, name: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-sm" />
+                      <select value={volForm.role} onChange={(e) => setVolForm({ ...volForm, role: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-sm">
                         <option value="DW Coxswain">DW Coxswain</option>
                         <option value="Race Officer">Race Officer</option>
                         <option value="Both (RO & DW Coxswain)">Both (RO &amp; DW Coxswain)</option>
                       </select>
-                      <input placeholder="Qualification" value={volForm.qualification} onChange={(e) => setVolForm({ ...volForm, qualification: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                      <input placeholder="Availability Notes" value={volForm.availability} onChange={(e) => setVolForm({ ...volForm, availability: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                      <input placeholder="Mobile Number" value={volForm.phone} onChange={(e) => setVolForm({ ...volForm, phone: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
+                      <input placeholder="Qualification" value={volForm.qualification} onChange={(e) => setVolForm({ ...volForm, qualification: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-sm" />
+                      <input placeholder="Availability Notes" value={volForm.availability} onChange={(e) => setVolForm({ ...volForm, availability: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-sm" />
+                      <input placeholder="Mobile Number" value={volForm.phone} onChange={(e) => setVolForm({ ...volForm, phone: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-sm" />
                       <button type="submit" className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg px-4 py-2">Save Volunteer</button>
                     </div>
                   </form>
@@ -2888,17 +3213,17 @@ export default function App() {
                       <div key={vol.id} className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 shadow space-y-3">
                         {isEditing ? (
                           <div className="space-y-2.5 text-sm">
-                            <input value={volForm.name} onChange={(e) => setVolForm({ ...volForm, name: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-1.5 text-white font-bold" />
+                            <input value={volForm.name} onChange={(e) => setVolForm({ ...volForm, name: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-1.5 text-white font-bold text-base sm:text-sm" />
                             <div className="grid grid-cols-2 gap-2">
-                              <select value={volForm.role} onChange={(e) => setVolForm({ ...volForm, role: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs">
+                              <select value={volForm.role} onChange={(e) => setVolForm({ ...volForm, role: e.target.value })} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-base sm:text-xs">
                                 <option value="DW Coxswain">DW Coxswain</option>
                                 <option value="Race Officer">Race Officer</option>
                                 <option value="Both (RO & DW Coxswain)">Both (RO &amp; DW Coxswain)</option>
                               </select>
-                              <input value={volForm.phone} onChange={(e) => setVolForm({ ...volForm, phone: e.target.value })} placeholder="Phone" className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs" />
+                              <input value={volForm.phone} onChange={(e) => setVolForm({ ...volForm, phone: e.target.value })} placeholder="Phone" className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-base sm:text-xs" />
                             </div>
-                            <input value={volForm.qualification} onChange={(e) => setVolForm({ ...volForm, qualification: e.target.value })} placeholder="Qualifications" className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-1.5 text-white text-xs" />
-                            <input value={volForm.availability} onChange={(e) => setVolForm({ ...volForm, availability: e.target.value })} placeholder="Availability" className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-1.5 text-white text-xs" />
+                            <input value={volForm.qualification} onChange={(e) => setVolForm({ ...volForm, qualification: e.target.value })} placeholder="Qualifications" className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-1.5 text-white text-base sm:text-xs" />
+                            <input value={volForm.availability} onChange={(e) => setVolForm({ ...volForm, availability: e.target.value })} placeholder="Availability" className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-1.5 text-white text-base sm:text-xs" />
                             <div className="flex justify-end gap-2 pt-1">
                               <button onClick={() => setEditingVolId(null)} className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">Cancel</button>
                               <button onClick={() => handleUpdateVolunteer(vol.id)} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold flex items-center gap-1">
@@ -2955,7 +3280,7 @@ export default function App() {
                         <input
                           defaultValue={rp.pin}
                           onBlur={(e) => handleUpdateRolePin(rp.roleId, e.target.value)}
-                          className="w-32 bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-yellow-300 font-mono font-bold text-right uppercase"
+                          className="w-32 bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-yellow-300 font-mono font-bold text-right uppercase text-base sm:text-xs"
                           title="Edit PIN and click outside to save"
                         />
                       ) : (
@@ -2966,9 +3291,150 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            {/* SUB-TAB D: UK GDPR RETENTION CLEANUP (MOVED OUT OF ACTIVE PIPELINE CARDS) */}
+            {adminSubTab === 'gdpr' && (
+              <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4">
+                <div>
+                  <h3 className="text-base font-bold text-yellow-400">UK GDPR Organiser Contact Retention Purge</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Redact external Class Organiser names and emails once an event has concluded or been declined.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  {events.map((ev) => (
+                    <div key={ev.id} className="p-3.5 rounded-xl bg-[#091426] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="font-bold text-white block">{ev.title} ({ev.proposedDates})</span>
+                        <span className="text-slate-400">
+                          Organiser: <strong className="text-slate-200">{ev.organiserName || 'None'}</strong> • {ev.contactEmail || 'No email stored'}
+                        </span>
+                      </div>
+                      {ev.gdprPurged ? (
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
+                          Redacted ✓
+                        </span>
+                      ) : (
+                        <button
+                          disabled={!can.gdprPurge}
+                          onClick={() => handleGdprPurgeContact(ev.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-amber-500/20 text-amber-300 border border-slate-700 font-bold disabled:opacity-40"
+                        >
+                          <UserX className="w-3.5 h-3.5" /> Purge Organiser Details
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>
+
+      {/* ===================================================================== */}
+      {/* BROADCAST & MICROSITE STUDIO MODAL (FOR CONFIRMED EVENTS)             */}
+      {/* ===================================================================== */}
+      {broadcastEvent && (() => {
+        const publicUrl = `${window.location.origin}${window.location.pathname}?event=${encodeURIComponent(broadcastEvent.id)}`;
+        const fd = broadcastEvent.formDetails || {};
+        const pressCopy = `FOR IMMEDIATE RELEASE — RUTLAND SAILING CLUB CONFIRMS ${broadcastEvent.title.toUpperCase()}\n\nRutland Sailing Club is delighted to confirm that ${broadcastEvent.title} (${broadcastEvent.classAssoc}) will take place on Rutland Water on ${broadcastEvent.proposedDates}.\n\nWelcoming an estimated ${broadcastEvent.expectedBoats} boats, competitors will enjoy championship racing across Rutland Water's main basin, supported by full RSC safety RIB cover and shore facilities.\n\nDining & Social: ${fd.eveningDining || 'Clubhouse galley & bar open'}.\nCamping & Stays: ${fd.accommodationInterest || 'Pre-booked pitches available via Club Office'}.\n\nFull visitor guide and updates are live now at:\n${publicUrl}`;
+        const whatsappCopy = `⛵ DATES CONFIRMED: ${broadcastEvent.title} at Rutland Sailing Club!\n📅 ${broadcastEvent.proposedDates} | 📍 Edith Weston, Rutland Water\n\n✅ Est. ${broadcastEvent.expectedBoats} boats (${fd.raceFormat || 'Fleet'} format)\n🍽️ ${fd.eveningDining || 'Clubhouse Galley & Bar open'}\n👉 Official Event Microsite:\n${publicUrl}`;
+        const embedSnippet = `<iframe src="${publicUrl}" width="100%" height="560" frameborder="0" title="${broadcastEvent.title} - Rutland Sailing Club"></iframe>`;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+            <div className="max-w-2xl w-full bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+                <div>
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-yellow-400">
+                    Auto-Published Event Microsite &amp; Broadcast Studio
+                  </span>
+                  <h3 className="text-lg font-extrabold text-white mt-0.5">{broadcastEvent.title}</h3>
+                </div>
+                <button onClick={() => setBroadcastEventId(null)} className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Publish Toggle & Direct Sailor Link */}
+              <div className="p-3.5 rounded-xl bg-[#091426] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-xs font-bold text-white block">Public Sailor Microsite</span>
+                  <span className={`text-[11px] font-semibold ${broadcastEvent.micrositePublished !== false ? 'text-emerald-400' : 'text-amber-400'}`}>
+                    {broadcastEvent.micrositePublished !== false ? '● Live & Public (Zero-PIN Visitor View)' : '○ Hidden (Draft Mode)'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleMicrositePublish(broadcastEvent)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold border ${
+                      broadcastEvent.micrositePublished !== false
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-slate-800 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    {broadcastEvent.micrositePublished !== false ? 'Published (Click to Hide)' : 'Publish Live'}
+                  </button>
+                  <a
+                    href={publicUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold text-xs inline-flex items-center gap-1"
+                  >
+                    Preview <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              </div>
+
+              {/* Channel Tabs */}
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                {[
+                  { id: 'press', label: 'Press Release' },
+                  { id: 'whatsapp', label: 'Class WhatsApp Post' },
+                  { id: 'embed', label: 'Class Website Embed' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setBroadcastTab(t.id)}
+                    className={`px-3 py-1.5 rounded-lg font-extrabold ${
+                      broadcastTab === t.id ? 'bg-yellow-400 text-slate-950' : 'bg-[#091426] text-slate-300 border border-slate-700'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <textarea
+                readOnly
+                rows={7}
+                value={broadcastTab === 'press' ? pressCopy : broadcastTab === 'whatsapp' ? whatsappCopy : embedSnippet}
+                className="w-full bg-[#091426] border border-slate-700 rounded-xl p-3 text-xs text-slate-200 font-mono leading-relaxed"
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyTextHelper(publicUrl, 'studio-link')}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5"
+                >
+                  {copiedKey === 'studio-link' ? <><Check className="w-3.5 h-3.5 text-emerald-400" /> URL Copied!</> : <><Copy className="w-3.5 h-3.5 text-yellow-400" /> Copy Microsite URL</>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyTextHelper(broadcastTab === 'press' ? pressCopy : broadcastTab === 'whatsapp' ? whatsappCopy : embedSnippet, 'studio-copy')}
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow"
+                >
+                  {copiedKey === 'studio-copy' ? <><Check className="w-4 h-4" /> Copied!</> : <><Copy className="w-4 h-4" /> Copy Ready-to-Send Text</>}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
