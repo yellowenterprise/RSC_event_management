@@ -1,12 +1,12 @@
 /**
  * ============================================================================
  * APP:     rsc_event_management (Open Events & Fleet Planner)
- * VERSION: v1.7.0 (Home Launchpad, Clean Club Naming, Office & Admin Hub & Role-Assigned PINs)
+ * VERSION: v1.8.0 (Unified Stage 2 Cards, Inline Stage 4 Ratification, Fleet Calendar View & Clash Detector)
  * UPDATED: 7 December 2026
  * DB:      rsc-events-database (Collections: rsc_open_events, rsc_resources, rsc_volunteer_pool, rsc_duty_rosters, rsc_system_lists)
  * ============================================================================
  */
-const APP_VERSION = 'v1.7.0';
+const APP_VERSION = 'v1.8.0';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -56,6 +56,10 @@ import {
   Settings,
   ArrowRight,
   KeyRound,
+  ChevronLeft,
+  ChevronRight,
+  LayoutGrid,
+  Table as TableIcon,
 } from 'lucide-react';
 
 // --- DEFAULT ROLE-ASSIGNED PINS (EDITABLE IN OFFICE & ADMIN HUB) ---
@@ -65,7 +69,7 @@ const DEFAULT_ROLE_PINS = [
   { roleId: 'race-org', label: 'Race Organisation Lead', badge: 'Stage 2 Race Org Sign-Off', pin: 'RSC-RACE' },
   { roleId: 'coxswains', label: 'Bosun / Coxswain Leader', badge: 'Stage 2 Coxswains + Fleet Status', pin: 'RSC-COX' },
   { roleId: 'facilities', label: 'Facilities & Galley Lead', badge: 'Stage 2 Facilities + Site Status', pin: 'RSC-FAC' },
-  { roleId: 'committee', label: 'Full Sailing Committee', badge: 'Final Calendar Ratification', pin: 'RSC-SC' },
+  { roleId: 'committee', label: 'Full Sailing Committee', badge: 'Stage 4 Calendar Ratification', pin: 'RSC-SC' },
   { roleId: 'observer', label: 'Committee / Member Observer', badge: 'Read-Only View', pin: 'RSC2027' },
 ];
 
@@ -92,33 +96,11 @@ function RscFlagEmblem({ className = 'w-11 h-11' }) {
     >
       <line x1="12" y1="8" x2="22" y2="94" stroke="#E2E8F0" strokeWidth="4" strokeLinecap="round" />
       <circle cx="12" cy="8" r="3.5" fill="#FACC15" />
-      <path
-        d="M16 14 Q52 4 112 36 Q68 56 21 76 Z"
-        fill="#FACC15"
-        stroke="#1E293B"
-        strokeWidth="2"
-      />
-      <path
-        d="M42 46 C38 34, 44 20, 56 20 C68 20, 74 34, 70 46"
-        fill="none"
-        stroke="#15803D"
-        strokeWidth="5.5"
-        strokeLinecap="round"
-      />
+      <path d="M16 14 Q52 4 112 36 Q68 56 21 76 Z" fill="#FACC15" stroke="#1E293B" strokeWidth="2" />
+      <path d="M42 46 C38 34, 44 20, 56 20 C68 20, 74 34, 70 46" fill="none" stroke="#15803D" strokeWidth="5.5" strokeLinecap="round" />
       <path d="M55 25 L55 43 L45 43 Z" fill="#15803D" />
       <path d="M57 27 L64 43 L57 43 Z" fill="#166534" />
-      <text
-        x="56"
-        y="57"
-        textAnchor="middle"
-        fill="#0F172A"
-        fontSize="11"
-        fontWeight="900"
-        fontFamily="serif"
-        letterSpacing="1"
-      >
-        RSC
-      </text>
+      <text x="56" y="57" textAnchor="middle" fill="#0F172A" fontSize="11" fontWeight="900" fontFamily="serif" letterSpacing="1">RSC</text>
     </svg>
   );
 }
@@ -143,15 +125,92 @@ const DEFAULT_SCM_TEMPLATES = [
   { id: 'scm-tpl-cruiser', keyword: 'Cruiser', label: 'Cruiser Series / Lift-In', resourceIds: ['res-rib-1', 'res-racebox'] },
 ];
 
-const SAMPLE_SCM_FIXTURES_CSV = `Event Name,Dates,Session,Class,Expected Boats,Race Officer,Safety Lead
-Sunday Club Racing — Spring Series R1,04 Apr 2027,AM,Club Handicap,45,David Thorne,Mark Henderson
-RYA Adult Level 2 Training Course,04 Apr 2027,All Day,Club Training,16,Training Lead,Pauline Mercer
-Wednesday Evening Pursuit Series,07 Apr 2027,PM,All Classes,35,Claire Vance,Mark Henderson`;
+const SAMPLE_SCM_FIXTURES_CSV = `Event Name,Dates,Start Date,End Date,Session,Class,Expected Boats,Race Officer,Safety Lead
+Sunday Club Racing — Spring Series R1,04 Apr 2027,2027-04-04,2027-04-04,AM,Club Handicap,45,David Thorne,Mark Henderson
+RYA Adult Level 2 Training Course,04 Apr 2027,2027-04-04,2027-04-04,All Day,Club Training,16,Training Lead,Pauline Mercer
+Wednesday Evening Pursuit Series,07 Apr 2027,2027-04-07,2027-04-07,PM,All Classes,35,Claire Vance,Mark Henderson`;
 
 const SAMPLE_SCM_DUTIES_CSV = `Date,Session,Event Name,Duty Role,Volunteer Name,Email
 04 Apr 2027,AM,Sunday Club Racing — Spring Series R1,Race Officer,David Thorne,d.thorne@example.org
 04 Apr 2027,AM,Sunday Club Racing — Spring Series R1,Lead Coxswain,Mark Henderson,m.henderson@example.org
 04 Apr 2027,All Day,RYA Adult Level 2 Training Course,Senior Instructor,Pauline Mercer,p.mercer@example.org`;
+
+// --- DATE PARSER & RANGE HELPERS (FOR CALENDAR VIEW & OVERLAP DETECTION) ---
+const MONTH_MAP = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+};
+
+function toIsoDate(year, monthIdx, day) {
+  const d = new Date(Date.UTC(year, monthIdx, day));
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().slice(0, 10);
+}
+
+function resolveEventDateRange(evt) {
+  if (evt.startDate && /^\d{4}-\d{2}-\d{2}$/.test(evt.startDate)) {
+    const end = evt.endDate && /^\d{4}-\d{2}-\d{2}$/.test(evt.endDate) && evt.endDate >= evt.startDate
+      ? evt.endDate
+      : evt.startDate;
+    return { start: evt.startDate, end };
+  }
+
+  const raw = (evt.proposedDates || '').trim();
+  const rangeMatch = raw.match(/(\d{1,2})\s*[–—-]\s*(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/);
+  if (rangeMatch) {
+    const m = MONTH_MAP[rangeMatch[3].toLowerCase()];
+    if (m !== undefined) {
+      const yr = Number(rangeMatch[4]);
+      const s = toIsoDate(yr, m, Number(rangeMatch[1]));
+      const e = toIsoDate(yr, m, Number(rangeMatch[2]));
+      if (s && e) return { start: s, end: e };
+    }
+  }
+
+  const singleMatch = raw.match(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/);
+  if (singleMatch) {
+    const m = MONTH_MAP[singleMatch[2].toLowerCase()];
+    if (m !== undefined) {
+      const s = toIsoDate(Number(singleMatch[3]), m, Number(singleMatch[1]));
+      if (s) return { start: s, end: s };
+    }
+  }
+
+  return null;
+}
+
+function datesOverlap(rangeA, rangeB) {
+  if (!rangeA || !rangeB) return false;
+  return rangeA.start <= rangeB.end && rangeB.start <= rangeA.end;
+}
+
+function formatDisplayDateRange(startIso, endIso, fallback) {
+  if (!startIso) return fallback || 'TBC';
+  const fmt = (iso) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  };
+  if (!endIso || endIso === startIso) return fmt(startIso);
+  const [y1, m1, d1] = startIso.split('-').map(Number);
+  const [y2, m2, d2] = endIso.split('-').map(Number);
+  if (y1 === y2 && m1 === m2) {
+    const dt2 = new Date(Date.UTC(y2, m2 - 1, d2));
+    const mon = dt2.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
+    return `${String(d1).padStart(2, '0')}–${String(d2).padStart(2, '0')} ${mon} ${y1}`;
+  }
+  return `${fmt(startIso)} – ${fmt(endIso)}`;
+}
 
 function parseCsvRows(rawText) {
   const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -189,6 +248,8 @@ const SEED_EVENTS = [
     sourceChannel: 'RSC Website',
     memberCoordinator: 'Sarah Jenkins',
     proposedDates: '14–18 Aug 2027',
+    startDate: '2027-08-14',
+    endDate: '2027-08-18',
     sessionSlot: 'All Day',
     expectedBoats: 185,
     status: 'Sailing Committee Review',
@@ -208,6 +269,11 @@ const SEED_EVENTS = [
       waiveRestrictionsForRsc: 'Yes',
       accommodationInterest: 'Yes',
     },
+    functionalAssignments: {
+      assignedRoOrOod: 'Visiting Class RO (Supervised by David Thorne)',
+      leadCoxswain: 'Mark Henderson',
+      facilitiesPlanNote: 'Full East & West slipways, main galley dinner & 25 campervan bays confirmed.',
+    },
     reviews: { initialOpenTeam: 'approved', raceOrganisation: 'approved', facilities: 'approved', coxswains: 'approved', openTeamFinal: 'approved', sailingCommittee: 'pending' },
     financials: { entryFeePerBoat: 165, barCateringNet: 4200, sponsorIncome: 1500, safetyFuelCost: 1450, raceMgmtCost: 1100, adminOverheads: 950, targetSurplus: 12000 },
     notes: 'Requires full East & West slipway marshalling; 6 RIBs allocated.',
@@ -222,6 +288,8 @@ const SEED_EVENTS = [
     sourceChannel: 'Committee Member',
     memberCoordinator: 'Tom Bradshaw',
     proposedDates: '22–23 May 2027',
+    startDate: '2027-05-22',
+    endDate: '2027-05-23',
     sessionSlot: 'All Day',
     expectedBoats: 95,
     status: 'Provisional - Functional Review',
@@ -241,6 +309,11 @@ const SEED_EVENTS = [
       waiveRestrictionsForRsc: 'Yes',
       accommodationInterest: 'Yes',
     },
+    functionalAssignments: {
+      assignedRoOrOod: 'Claire Vance',
+      leadCoxswain: '',
+      facilitiesPlanNote: '',
+    },
     reviews: { initialOpenTeam: 'approved', raceOrganisation: 'approved', facilities: 'pending', coxswains: 'pending', openTeamFinal: 'pending', sailingCommittee: 'pending' },
     financials: { entryFeePerBoat: 75, barCateringNet: 1650, sponsorIncome: 0, safetyFuelCost: 520, raceMgmtCost: 380, adminOverheads: 350, targetSurplus: 4500 },
     notes: 'Awaiting Facilities check on campervan pitches & Coxswain RIB cover.',
@@ -255,6 +328,8 @@ const SEED_EVENTS = [
     sourceChannel: 'Redirected SCM Request Link',
     memberCoordinator: 'Richard Lindley',
     proposedDates: '10–11 Apr 2027',
+    startDate: '2027-04-10',
+    endDate: '2027-04-11',
     sessionSlot: 'All Day',
     expectedBoats: 48,
     status: 'Initial Review',
@@ -273,6 +348,11 @@ const SEED_EVENTS = [
       entryRestrictions: 'No',
       waiveRestrictionsForRsc: 'Yes',
       accommodationInterest: 'Other: Several motorhomes',
+    },
+    functionalAssignments: {
+      assignedRoOrOod: '',
+      leadCoxswain: '',
+      facilitiesPlanNote: '',
     },
     reviews: { initialOpenTeam: 'pending', raceOrganisation: 'pending', facilities: 'pending', coxswains: 'pending', openTeamFinal: 'pending', sailingCommittee: 'pending' },
     financials: { entryFeePerBoat: 65, barCateringNet: 850, sponsorIncome: 250, safetyFuelCost: 340, raceMgmtCost: 220, adminOverheads: 200, targetSurplus: 2200 },
@@ -307,8 +387,9 @@ export default function App() {
     () => sessionStorage.getItem('rsc_assigned_role_mgmt') || 'observer'
   );
 
-  // Navigation State — Defaults to Calm 'home' Launchpad
-  const [activeTab, setActiveTab] = useState('home'); // home | pipeline | committee | resources | finance | request | admin
+  // Navigation State — Sailing Committee Tab Retired & Folded Into Pipeline Stage 4
+  const [activeTab, setActiveTab] = useState('home'); // home | pipeline | resources | finance | request | admin
+  const [pipelineFilter, setPipelineFilter] = useState('all'); // all | committee | provisional | confirmed
   const [adminSubTab, setAdminSubTab] = useState('scm'); // scm | pool | pins
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -332,8 +413,12 @@ export default function App() {
   const [newTplLabel, setNewTplLabel] = useState('');
   const [newTplResources, setNewTplResources] = useState(['res-cb-1', 'res-rib-1']);
 
-  // Fleet & Water Planner State
+  // Fleet & Water Planner State (Matrix + Calendar View + 3-Step Lifecycle Strip)
+  const [plannerViewMode, setPlannerViewMode] = useState('matrix'); // matrix | calendar
+  const [calendarMonth, setCalendarMonth] = useState('2027-04'); // YYYY-MM
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState(null);
   const [matrixFilter, setMatrixFilter] = useState('all');
+  const [showAddAssetBar, setShowAddAssetBar] = useState(false);
   const [newResName, setNewResName] = useState('');
   const [newResCategory, setNewResCategory] = useState('On-Water Fleet');
   const [newResOwner, setNewResOwner] = useState('Head Coxswain');
@@ -345,10 +430,10 @@ export default function App() {
   const [volForm, setVolForm] = useState({ name: '', role: 'DW Coxswain', qualification: '', availability: '', phone: '', gdprConsent: true });
   const [showAddVol, setShowAddVol] = useState(false);
 
-  // New Event Bid Form State
+  // New Event Bid Form State (Includes Structured Start/End Date Pickers)
   const [requestForm, setRequestForm] = useState({
     organiserName: '', contactEmail: '', classAssoc: '', organiserPosition: '', title: '',
-    proposedDates: '', sessionSlot: 'All Day', expectedBoats: 60, entryFeePerBoat: 70,
+    startDate: '', endDate: '', proposedDates: '', sessionSlot: 'All Day', expectedBoats: 60, entryFeePerBoat: 70,
     sourceChannel: 'Redirected SCM Request Link',
     eveningDining: 'Yes - some may choose to eat there but no formal meal required',
     raceFormat: 'Fleet', bringRaceOfficer: 'No', bringRibs: 'No', volunteerHelpers: '1-5',
@@ -489,6 +574,12 @@ export default function App() {
       await signInAnonymously(auth);
       setActiveRole(matchedRole.roleId);
       sessionStorage.setItem('rsc_assigned_role_mgmt', matchedRole.roleId);
+      // If Sailing Committee signs in, default pipeline filter to Awaiting Committee
+      if (matchedRole.roleId === 'committee') {
+        setPipelineFilter('committee');
+      } else {
+        setPipelineFilter('all');
+      }
       setActiveTab('home');
       setPinInput('');
     } catch (err) {
@@ -510,6 +601,44 @@ export default function App() {
     setRolePins(updated);
     await setDoc(doc(db, 'rsc_system_lists', 'role_pins'), { pins: updated });
   };
+
+  // --- FUNCTIONAL ASSIGNMENT UPDATER (STAGE 2 UNIFIED CARDS) ---
+  const handleUpdateFunctionalAssignment = async (eventObj, fieldKey, value) => {
+    const existing = eventObj.functionalAssignments || {};
+    await updateDoc(doc(db, 'rsc_open_events', eventObj.id), {
+      functionalAssignments: { ...existing, [fieldKey]: value },
+    });
+  };
+
+  // --- OVERLAP / DOUBLE-BOOKING CLASH DETECTOR ---
+  const clashMap = useMemo(() => {
+    const map = {}; // eventId -> array of clash messages
+    const activeEvents = events.filter((e) => e.status !== 'Rejected');
+
+    for (let i = 0; i < activeEvents.length; i++) {
+      const evA = activeEvents[i];
+      const rangeA = resolveEventDateRange(evA);
+      const resA = new Set(evA.allocatedResourceIds || []);
+      if (!rangeA || resA.size === 0) continue;
+
+      for (let j = i + 1; j < activeEvents.length; j++) {
+        const evB = activeEvents[j];
+        const rangeB = resolveEventDateRange(evB);
+        if (!rangeB || !datesOverlap(rangeA, rangeB)) continue;
+
+        const sharedIds = (evB.allocatedResourceIds || []).filter((id) => resA.has(id));
+        if (sharedIds.length > 0) {
+          const sharedNames = resources
+            .filter((r) => sharedIds.includes(r.id))
+            .map((r) => r.name)
+            .join(', ');
+          map[evA.id] = [...(map[evA.id] || []), `Overlaps with "${evB.title}" on ${sharedNames}`];
+          map[evB.id] = [...(map[evB.id] || []), `Overlaps with "${evA.title}" on ${sharedNames}`];
+        }
+      }
+    }
+    return map;
+  }, [events, resources]);
 
   // --- SCM CSV DROPZONE PARSE, DIFF/PREVIEW & COMMIT ---
   const matchResourceTemplate = (eventTitle) => {
@@ -541,6 +670,9 @@ export default function App() {
       const items = rows.map((r, idx) => {
         const title = r['event name'] || r['title'] || r['fixture'] || `SCM Fixture ${idx + 1}`;
         const dates = r['dates'] || r['date'] || 'TBC';
+        const startDate = r['start date'] || '';
+        const endDate = r['end date'] || startDate;
+        const parsedRange = resolveEventDateRange({ proposedDates: dates, startDate, endDate });
         const sessionSlot = r['session'] || 'All Day';
         const classAssoc = r['class'] || 'Club Fleet';
         const expectedBoats = Number(r['expected boats'] || r['boats'] || 30) || 30;
@@ -567,6 +699,8 @@ export default function App() {
           existingId: existing?.id || null,
           title,
           proposedDates: dates,
+          startDate: parsedRange?.start || startDate,
+          endDate: parsedRange?.end || endDate,
           sessionSlot,
           classAssoc,
           expectedBoats,
@@ -629,12 +763,19 @@ export default function App() {
             sourceChannel: 'SCM CSV Sync',
             memberCoordinator: item.raceOfficer || 'Club Office (Kirsty)',
             proposedDates: item.proposedDates,
+            startDate: item.startDate || '',
+            endDate: item.endDate || '',
             sessionSlot: item.sessionSlot,
             expectedBoats: item.expectedBoats,
             status: 'Confirmed',
             calendarState: 'Confirmed via SCM Fixture Sync',
             gdprPurged: false,
             allocatedResourceIds: item.allocatedResourceIds,
+            functionalAssignments: {
+              assignedRoOrOod: item.raceOfficer || '',
+              leadCoxswain: item.safetyLead || '',
+              facilitiesPlanNote: 'Synced from SCM Club Calendar',
+            },
             reviews: { initialOpenTeam: 'approved', raceOrganisation: 'approved', facilities: 'approved', coxswains: 'approved', openTeamFinal: 'approved', sailingCommittee: 'approved' },
             financials: { entryFeePerBoat: 0, barCateringNet: 0, sponsorIncome: 0, safetyFuelCost: 150, raceMgmtCost: 50, adminOverheads: 0, targetSurplus: 0 },
             notes: `Synced from SCM (${item.templateMatched}). RO: ${item.raceOfficer || 'TBC'} | Safety: ${item.safetyLead || 'TBC'}.`,
@@ -643,6 +784,8 @@ export default function App() {
           await updateDoc(doc(db, 'rsc_open_events', item.existingId), {
             sessionSlot: item.sessionSlot,
             expectedBoats: item.expectedBoats,
+            startDate: item.startDate || '',
+            endDate: item.endDate || '',
           });
         }
       }
@@ -680,11 +823,24 @@ export default function App() {
 
   const handleExportConfirmedToScmCsv = () => {
     const confirmed = events.filter((e) => e.status === 'Confirmed');
-    const headers = ['Event Name', 'Proposed Dates', 'Session', 'Class Association', 'Expected Boats', 'Member Coordinator', 'Allocated Resources', 'Calendar Status'];
+    const headers = ['Event Name', 'Proposed Dates', 'Start Date', 'End Date', 'Session', 'Class Association', 'Expected Boats', 'Assigned RO / OOD', 'Lead Coxswain', 'Allocated Resources', 'Calendar Status'];
     const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const rows = confirmed.map((ev) => {
       const resNames = resources.filter((r) => (ev.allocatedResourceIds || []).includes(r.id)).map((r) => r.name).join('; ');
-      return [escapeCsv(ev.title), escapeCsv(ev.proposedDates), escapeCsv(ev.sessionSlot || 'All Day'), escapeCsv(ev.classAssoc), escapeCsv(ev.expectedBoats), escapeCsv(ev.memberCoordinator), escapeCsv(resNames), escapeCsv(ev.calendarState)].join(',');
+      const fa = ev.functionalAssignments || {};
+      return [
+        escapeCsv(ev.title),
+        escapeCsv(ev.proposedDates),
+        escapeCsv(ev.startDate || ''),
+        escapeCsv(ev.endDate || ''),
+        escapeCsv(ev.sessionSlot || 'All Day'),
+        escapeCsv(ev.classAssoc),
+        escapeCsv(ev.expectedBoats),
+        escapeCsv(fa.assignedRoOrOod || ev.memberCoordinator),
+        escapeCsv(fa.leadCoxswain || ''),
+        escapeCsv(resNames),
+        escapeCsv(ev.calendarState),
+      ].join(',');
     });
     const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -741,6 +897,7 @@ export default function App() {
     const id = `res-${Date.now()}`;
     await setDoc(doc(db, 'rsc_resources', id), { id, name: newResName.trim(), category: newResCategory, status: 'ready', note: 'Ready for duty.', ownerRole: newResOwner });
     setNewResName('');
+    setShowAddAssetBar(false);
   };
 
   const handleDeleteResource = async (resourceId) => {
@@ -748,7 +905,7 @@ export default function App() {
     await deleteDoc(doc(db, 'rsc_resources', resourceId));
   };
 
-  // --- WORKFLOW GATE UPDATER ---
+  // --- WORKFLOW GATE UPDATER (STAGES 1 TO 4 INLINE) ---
   const handleGateUpdate = async (eventObj, gateKey, decision) => {
     if (gateKey === 'initialOpenTeam' && !can.stage1OpenTeam) return;
     if (gateKey === 'raceOrganisation' && !can.stage2RaceOrg) return;
@@ -778,14 +935,14 @@ export default function App() {
       } else if (updatedReviews.raceOrganisation === 'approved' && updatedReviews.facilities === 'approved' && updatedReviews.coxswains === 'approved') {
         nextStatus = 'Open Team Approved';
         updatedReviews.openTeamFinal = 'approved';
-        nextCalendarState = 'Provisional dates reserved — Ready for Sailing Committee';
+        nextCalendarState = 'Provisional dates reserved — Ready for Stage 3 / 4';
       }
     }
 
     if (gateKey === 'openTeamFinal') {
       if (decision === 'approved') {
         nextStatus = 'Sailing Committee Review';
-        nextCalendarState = 'Provisional dates reserved — Presented to Sailing Committee';
+        nextCalendarState = 'Provisional dates reserved — Queued for Stage 4 Ratification';
       } else if (decision === 'rejected') {
         nextStatus = 'Rejected';
         nextCalendarState = 'Rejected by Open Team';
@@ -852,7 +1009,11 @@ export default function App() {
 
   const handleCreateEventRequest = async (e) => {
     e.preventDefault();
-    if (!requestForm.title.trim() || !requestForm.organiserName.trim() || !requestForm.memberCoordinator.trim() || !requestForm.gdprAccepted) return;
+    const formattedDates = requestForm.startDate
+      ? formatDisplayDateRange(requestForm.startDate, requestForm.endDate || requestForm.startDate, requestForm.proposedDates)
+      : requestForm.proposedDates.trim();
+
+    if (!requestForm.title.trim() || !requestForm.organiserName.trim() || !requestForm.memberCoordinator.trim() || !formattedDates || !requestForm.gdprAccepted) return;
 
     const accommodationFinal =
       requestForm.accommodationChoice === 'Other' && requestForm.accommodationOther.trim()
@@ -867,7 +1028,9 @@ export default function App() {
       contactEmail: requestForm.contactEmail.trim(),
       sourceChannel: requestForm.sourceChannel,
       memberCoordinator: requestForm.memberCoordinator.trim(),
-      proposedDates: requestForm.proposedDates.trim(),
+      proposedDates: formattedDates,
+      startDate: requestForm.startDate || '',
+      endDate: requestForm.endDate || requestForm.startDate || '',
       sessionSlot: requestForm.sessionSlot,
       expectedBoats: Number(requestForm.expectedBoats) || 50,
       status: 'Initial Review',
@@ -887,6 +1050,11 @@ export default function App() {
         waiveRestrictionsForRsc: requestForm.waiveRestrictionsForRsc,
         accommodationInterest: accommodationFinal,
       },
+      functionalAssignments: {
+        assignedRoOrOod: requestForm.bringRaceOfficer === 'Yes' ? 'Visiting Class RO' : '',
+        leadCoxswain: '',
+        facilitiesPlanNote: '',
+      },
       reviews: { initialOpenTeam: 'pending', raceOrganisation: 'pending', facilities: 'pending', coxswains: 'pending', openTeamFinal: 'pending', sailingCommittee: 'pending' },
       financials: {
         entryFeePerBoat: Number(requestForm.entryFeePerBoat) || 65,
@@ -902,10 +1070,13 @@ export default function App() {
 
     const docRef = await addDoc(collection(db, 'rsc_open_events'), newEvent);
     setSelectedEventId(docRef.id);
+    if (requestForm.startDate) {
+      setCalendarMonth(requestForm.startDate.slice(0, 7));
+    }
     setRequestSubmitted(true);
     setRequestForm({
       organiserName: '', contactEmail: '', classAssoc: '', organiserPosition: '', title: '',
-      proposedDates: '', sessionSlot: 'All Day', expectedBoats: 60, entryFeePerBoat: 70,
+      startDate: '', endDate: '', proposedDates: '', sessionSlot: 'All Day', expectedBoats: 60, entryFeePerBoat: 70,
       sourceChannel: 'Redirected SCM Request Link',
       eveningDining: 'Yes - some may choose to eat there but no formal meal required',
       raceFormat: 'Fleet', bringRaceOfficer: 'No', bringRibs: 'No', volunteerHelpers: '1-5',
@@ -937,6 +1108,41 @@ export default function App() {
     return events;
   }, [events, matrixFilter]);
 
+  // --- CALENDAR MONTH GRID DATA ---
+  const calendarDays = useMemo(() => {
+    const [yrStr, moStr] = calendarMonth.split('-');
+    const yr = Number(yrStr);
+    const mo = Number(moStr) - 1;
+    const firstDay = new Date(Date.UTC(yr, mo, 1));
+    const daysInMonth = new Date(Date.UTC(yr, mo + 1, 0)).getUTCDate();
+    // Monday-start offset (0=Mon .. 6=Sun)
+    const startOffset = (firstDay.getUTCDay() + 6) % 7;
+    const cells = [];
+    for (let i = 0; i < startOffset; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = toIsoDate(yr, mo, d);
+      const dayEvents = matrixEvents.filter((ev) => {
+        const range = resolveEventDateRange(ev);
+        return range && iso >= range.start && iso <= range.end;
+      });
+      cells.push({ day: d, iso, dayEvents });
+    }
+    return cells;
+  }, [calendarMonth, matrixEvents]);
+
+  const shiftCalendarMonth = (delta) => {
+    const [y, m] = calendarMonth.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
+    setCalendarMonth(dt.toISOString().slice(0, 7));
+    setSelectedCalendarDate(null);
+  };
+
+  const calendarMonthLabel = useMemo(() => {
+    const [y, m] = calendarMonth.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, 1));
+    return dt.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  }, [calendarMonth]);
+
   const readyResourcesCount = useMemo(() => resources.filter((r) => r.status === 'ready').length, [resources]);
   const unavailableResourcesCount = resources.length - readyResourcesCount;
   const confirmedEventsCount = useMemo(() => events.filter((e) => e.status === 'Confirmed').length, [events]);
@@ -944,6 +1150,19 @@ export default function App() {
     () => events.filter((e) => e.status === 'Sailing Committee Review' || e.status === 'Open Team Approved').length,
     [events]
   );
+
+  const filteredPipelineEvents = useMemo(() => {
+    if (pipelineFilter === 'committee') {
+      return events.filter((e) => e.status === 'Sailing Committee Review' || e.status === 'Open Team Approved');
+    }
+    if (pipelineFilter === 'provisional') {
+      return events.filter((e) => e.status === 'Initial Review' || e.status === 'Provisional - Functional Review');
+    }
+    if (pipelineFilter === 'confirmed') {
+      return events.filter((e) => e.status === 'Confirmed');
+    }
+    return events;
+  }, [events, pipelineFilter]);
 
   if (authLoading) {
     return (
@@ -953,7 +1172,7 @@ export default function App() {
     );
   }
 
-  // --- ROLE-ASSIGNED PIN LOGIN GATE (NO SELF-SELECT DROPDOWN) ---
+  // --- ROLE-ASSIGNED PIN LOGIN GATE ---
   if (!user) {
     return (
       <div className="min-h-screen bg-[#07111F] text-slate-100 flex items-center justify-center p-4">
@@ -1014,14 +1233,13 @@ export default function App() {
   }
 
   const selectedEvent = events.find((e) => e.id === selectedEventId) || events[0];
-  const committeeQueue = events.filter(
-    (e) => e.status === 'Sailing Committee Review' || e.status === 'Open Team Approved' || e.status === 'Confirmed'
-  );
+  const roPoolOptions = volunteers.filter((v) => v.role.includes('Race Officer') || v.role.includes('Both'));
+  const coxPoolOptions = volunteers.filter((v) => v.role.includes('Coxswain') || v.role.includes('Both'));
 
+  // Streamlined 6-Item Top Navigation (Sailing Committee Tab Retired & Merged Into Event Pipeline)
   const navItems = [
     { id: 'home', label: 'Home', icon: Home },
-    { id: 'pipeline', label: 'Event Pipeline', icon: Compass, badge: events.length },
-    { id: 'committee', label: 'Sailing Committee', icon: Award, badge: awaitingCommitteeCount || undefined },
+    { id: 'pipeline', label: 'Event Pipeline', icon: Compass, badge: awaitingCommitteeCount || events.length },
     { id: 'resources', label: 'Fleet & Water Planner', icon: Layers, badge: unavailableResourcesCount || undefined },
     { id: 'finance', label: 'Event P&L', icon: PoundSterling },
     { id: 'request', label: 'New Event Bid', icon: Plus },
@@ -1031,24 +1249,16 @@ export default function App() {
   const launchpadCards = [
     {
       id: 'pipeline',
-      title: 'Event Pipeline',
-      desc: 'Review incoming open event bids, functional checks, and Open Team sign-offs.',
+      title: 'Event Pipeline & Ratification',
+      desc: 'Review incoming open event bids, unified Stage 2 functional reviews, and Stage 4 Sailing Committee ratification.',
       icon: Compass,
       accent: 'text-sky-400',
-      stat: `${events.length} Events Tracked`,
-    },
-    {
-      id: 'committee',
-      title: 'Sailing Committee Board',
-      desc: 'Ratify approved events, confirm calendar dates, and export ratified events to SCM.',
-      icon: Award,
-      accent: 'text-yellow-400',
-      stat: awaitingCommitteeCount > 0 ? `${awaitingCommitteeCount} Ready for Ratification` : `${confirmedEventsCount} Confirmed`,
+      stat: awaitingCommitteeCount > 0 ? `${awaitingCommitteeCount} Ready for Committee` : `${events.length} Events Tracked`,
     },
     {
       id: 'resources',
       title: 'Fleet & Water Planner',
-      desc: 'View club boats, RIBs, Race Box & facilities across confirmed and provisional dates.',
+      desc: 'Switch between Matrix View & Calendar View to allocate boats, spot clashes, and manage club assets.',
       icon: Layers,
       accent: 'text-emerald-400',
       stat: `${readyResourcesCount}/${resources.length} Assets Green`,
@@ -1064,7 +1274,7 @@ export default function App() {
     {
       id: 'request',
       title: 'Log New Event Bid',
-      desc: 'Submit a new class request or redirected SCM bid with initial boat & facility needs.',
+      desc: 'Submit a new class request or redirected SCM bid with structured dates and initial boat needs.',
       icon: Plus,
       accent: 'text-amber-400',
       stat: 'UK GDPR Intake Form',
@@ -1072,7 +1282,7 @@ export default function App() {
     {
       id: 'admin',
       title: 'Office & Admin Hub',
-      desc: 'SCM CSV Sync Dropzone, auto resource templates, DW Coxswain/RO Pool & Role PINs.',
+      desc: 'SCM CSV Sync & Export, auto resource templates, DW Coxswain/RO Pool & Role PINs.',
       icon: Settings,
       accent: 'text-slate-300',
       stat: can.manageAdminHub ? 'Admin Unlocked' : 'View Roster & Sync Status',
@@ -1105,7 +1315,6 @@ export default function App() {
           </button>
 
           <div className="flex items-center gap-2">
-            {/* Locked Assigned Role Badge */}
             <div
               className="hidden md:flex items-center gap-1.5 bg-[#091426] border border-slate-700 rounded-xl px-3 py-1.5 text-xs"
               title={`Permissions: ${currentRoleInfo.badge}`}
@@ -1196,7 +1405,9 @@ export default function App() {
           </div>
         )}
 
-        {/* HOME LAUNCHPAD */}
+        {/* =================================================================== */}
+        {/* HOME LAUNCHPAD                                                      */}
+        {/* =================================================================== */}
         {activeTab === 'home' && (
           <div className="space-y-6">
             <div className="bg-gradient-to-r from-[#0E1E36] to-[#13294B] border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1265,34 +1476,65 @@ export default function App() {
           </div>
         )}
 
-        {/* EVENT PIPELINE */}
+        {/* =================================================================== */}
+        {/* UNIFIED EVENT PIPELINE (STAGES 1 -> 2 UNIFIED -> 3 -> 4 COMMITTEE)  */}
+        {/* =================================================================== */}
         {activeTab === 'pipeline' && (
           <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
-                <h2 className="text-xl font-bold text-white">Event Application &amp; Approval Pipeline</h2>
+                <h2 className="text-xl font-bold text-white">Event Pipeline &amp; Sailing Committee Ratification</h2>
                 <p className="text-sm text-slate-400">
                   Signed in as <strong className="text-yellow-300">{currentRoleInfo.label}</strong> ({currentRoleInfo.badge}).
                 </p>
               </div>
-              <button
-                onClick={() => setActiveTab('request')}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-sm shadow"
-              >
-                <Plus className="w-4 h-4" />
-                Log New Event Bid
-              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Quick Stage Filter Pills */}
+                <div className="flex items-center gap-1 bg-[#0E1E36] p-1 rounded-xl border border-slate-800 text-xs">
+                  {[
+                    { id: 'all', label: `All (${events.length})` },
+                    { id: 'committee', label: `Awaiting Committee (${awaitingCommitteeCount})` },
+                    { id: 'provisional', label: 'In Review' },
+                    { id: 'confirmed', label: `Confirmed (${confirmedEventsCount})` },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setPipelineFilter(f.id)}
+                      className={`px-2.5 py-1.5 rounded-lg font-bold transition ${
+                        pipelineFilter === f.id ? 'bg-yellow-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  onClick={() => setActiveTab('request')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold text-xs shadow"
+                >
+                  <Plus className="w-4 h-4" />
+                  New Bid
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-5">
-              {events.map((evt) => {
+              {filteredPipelineEvents.map((evt) => {
                 const r = evt.reviews || {};
                 const fd = evt.formDetails || {};
+                const fa = evt.functionalAssignments || {};
+                const pnl = calcPnL(evt);
                 const allocatedAssets = resources.filter((res) => (evt.allocatedResourceIds || []).includes(res.id));
+                const oosAssets = allocatedAssets.filter((a) => a.status === 'out-of-service');
+                const eventClashes = clashMap[evt.id] || [];
                 const functionalDone = r.raceOrganisation === 'approved' && r.facilities === 'approved' && r.coxswains === 'approved';
+                const isConfirmed = evt.status === 'Confirmed';
 
                 return (
                   <div key={evt.id} className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4">
+                    {/* EVENT HEADER */}
                     <div className="flex flex-col md:flex-row md:items-start justify-between gap-3 border-b border-slate-800 pb-4">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1332,6 +1574,25 @@ export default function App() {
                       </div>
                     </div>
 
+                    {/* CLASH / OOS WARNING BANNER */}
+                    {(eventClashes.length > 0 || oosAssets.length > 0) && (
+                      <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs space-y-1">
+                        {eventClashes.map((msg, i) => (
+                          <p key={i} className="font-bold flex items-center gap-1.5">
+                            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                            <span>Boat / Date Clash: {msg}</span>
+                          </p>
+                        ))}
+                        {oosAssets.map((a) => (
+                          <p key={a.id} className="font-bold flex items-center gap-1.5">
+                            <Wrench className="w-4 h-4 text-rose-400 shrink-0" />
+                            <span>Asset Out of Service: {a.name} ({a.note})</span>
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* REQUESTED / HELD ASSETS STRIP */}
                     <div className="flex flex-wrap items-center justify-between gap-2 bg-[#091426] border border-slate-800/90 rounded-xl px-3.5 py-2.5 text-xs">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-bold text-yellow-400 flex items-center gap-1 mr-1">
@@ -1361,152 +1622,303 @@ export default function App() {
                       </button>
                     </div>
 
-                    {evt.formDetails && (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs bg-[#091426]/80 border border-slate-800/90 rounded-xl p-3">
-                        <div className="space-y-1">
-                          <p className="font-bold text-sky-400 flex items-center gap-1">
-                            <Flag className="w-3.5 h-3.5" /> Race Org Inputs
-                          </p>
-                          <p className="text-slate-300">
-                            Own RO: <strong>{fd.bringRaceOfficer || 'TBC'}</strong> • Share Fleet: <strong>{fd.willingToShare || 'TBC'}</strong>
-                          </p>
-                          <p className="text-slate-400">
-                            Entries: {fd.handleEntriesRegistration || 'TBC'} • Club Results: {fd.needClubResults || 'TBC'}
-                          </p>
+                    {/* =============================================================== */}
+                    {/* STAGE 1 • OPEN TEAM INITIAL QUALIFICATION                       */}
+                    {/* =============================================================== */}
+                    <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-yellow-400">Stage 1 • Open Team Initial Qualification</span>
+                        <p className="text-xs text-slate-300 mt-0.5">
+                          Confirm initial viability to reserve provisional calendar dates &amp; unlock Stage 2 functional reviews.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          disabled={!can.stage1OpenTeam}
+                          onClick={() => handleGateUpdate(evt, 'initialOpenTeam', 'approved')}
+                          className={`py-1.5 px-3.5 rounded-lg text-xs font-bold border transition disabled:opacity-35 disabled:cursor-not-allowed ${
+                            r.initialOpenTeam === 'approved' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-emerald-400'
+                          }`}
+                        >
+                          Yes (Reserve Dates)
+                        </button>
+                        <button
+                          disabled={!can.stage1OpenTeam}
+                          onClick={() => handleGateUpdate(evt, 'initialOpenTeam', 'rejected')}
+                          className={`py-1.5 px-3 rounded-lg text-xs font-bold border transition disabled:opacity-35 disabled:cursor-not-allowed ${
+                            r.initialOpenTeam === 'rejected' ? 'bg-rose-500 text-white border-rose-400' : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-rose-400'
+                          }`}
+                        >
+                          No
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* =============================================================== */}
+                    {/* STAGE 2 • UNIFIED FUNCTIONAL REVIEWS (INPUTS + ASSIGN + SIGN-OFF) */}
+                    {/* =============================================================== */}
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-sky-400">
+                          Stage 2 • Functional Reviews (Inputs, Lead Assignments &amp; Sign-Off)
+                        </span>
+                        {functionalDone && (
+                          <span className="text-xs font-bold text-emerald-400 flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> All 3 Functional Reviews Accepted
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                        {/* CARD 1: RACE ORGANISATION */}
+                        <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3 text-xs">
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                              <span className="font-extrabold text-sky-400 flex items-center gap-1.5 text-sm">
+                                <Flag className="w-4 h-4" /> Race Organisation
+                              </span>
+                              {!can.stage2RaceOrg && <Lock className="w-3.5 h-3.5 text-slate-500" title="Scoped to Race Org Lead (RSC-RACE)" />}
+                            </div>
+
+                            <div className="space-y-1 text-slate-300">
+                              <p>Class Own RO: <strong>{fd.bringRaceOfficer || 'TBC'}</strong> • Share Fleet: <strong>{fd.willingToShare || 'TBC'}</strong></p>
+                              <p className="text-slate-400">Entries: {fd.handleEntriesRegistration || 'TBC'} • Club Results: {fd.needClubResults || 'TBC'}</p>
+                            </div>
+
+                            <div className="pt-1">
+                              <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                                Assigned Race Officer / OOD:
+                              </label>
+                              <input
+                                list={`ro-list-${evt.id}`}
+                                disabled={!can.stage2RaceOrg}
+                                placeholder="Select or type RO / OOD name..."
+                                value={fa.assignedRoOrOod || ''}
+                                onChange={(e) => handleUpdateFunctionalAssignment(evt, 'assignedRoOrOod', e.target.value)}
+                                className="w-full bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs disabled:opacity-50"
+                              />
+                              <datalist id={`ro-list-${evt.id}`}>
+                                <option value="Visiting Class RO" />
+                                {roPoolOptions.map((v) => (
+                                  <option key={v.id} value={v.name} />
+                                ))}
+                              </datalist>
+                            </div>
+                          </div>
+
+                          <div className="flex gap-2 pt-1">
+                            <button
+                              disabled={r.initialOpenTeam !== 'approved' || !can.stage2RaceOrg}
+                              onClick={() => handleGateUpdate(evt, 'raceOrganisation', 'approved')}
+                              className={`flex-1 py-1.5 rounded-lg font-bold border disabled:opacity-35 disabled:cursor-not-allowed ${
+                                r.raceOrganisation === 'approved' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-emerald-400'
+                              }`}
+                            >
+                              {r.raceOrganisation === 'approved' ? 'Accepted ✓' : 'Accept'}
+                            </button>
+                            <button
+                              disabled={r.initialOpenTeam !== 'approved' || !can.stage2RaceOrg}
+                              onClick={() => handleGateUpdate(evt, 'raceOrganisation', 'rejected')}
+                              className={`px-3 py-1.5 rounded-lg font-bold border disabled:opacity-35 disabled:cursor-not-allowed ${
+                                r.raceOrganisation === 'rejected' ? 'bg-rose-500 text-white border-rose-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-rose-400'
+                              }`}
+                            >
+                              No
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="space-y-1">
-                          <p className="font-bold text-emerald-400 flex items-center gap-1">
-                            <LifeBuoy className="w-3.5 h-3.5" /> Coxswain &amp; Safety Inputs
-                          </p>
-                          <p className="text-slate-300">
-                            Bringing RIBs: <strong>{fd.bringRibs || 'TBC'}</strong>
-                          </p>
-                          <p className="text-slate-400">
-                            Class Helpers Offered: <strong>{fd.volunteerHelpers || 'TBC'}</strong>
-                          </p>
+                        {/* CARD 2: COXSWAINS & ON-WATER SAFETY */}
+                        <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3 text-xs">
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                              <span className="font-extrabold text-emerald-400 flex items-center gap-1.5 text-sm">
+                                <LifeBuoy className="w-4 h-4" /> Coxswains &amp; Safety
+                              </span>
+                              {!can.stage2Coxswains && <Lock className="w-3.5 h-3.5 text-slate-500" title="Scoped to Bosun / Coxswains (RSC-COX)" />}
+                            </div>
+
+                            <div className="space-y-1 text-slate-300">
+                              <p>Class Bringing RIBs: <strong>{fd.bringRibs || 'TBC'}</strong> • Helpers: <strong>{fd.volunteerHelpers || 'TBC'}</strong></p>
+                              <p className="text-slate-400">Club Boats Held: <strong>{allocatedAssets.filter((a) => a.category === 'On-Water Fleet').length} on-water assets</strong></p>
+                            </div>
+
+                            <div className="pt-1">
+                              <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                                Lead DW Coxswain / Safety Lead:
+                              </label>
+                              <input
+                                list={`cox-list-${evt.id}`}
+                                disabled={!can.stage2Coxswains}
+                                placeholder="Select or type Lead Coxswain..."
+                                value={fa.leadCoxswain || ''}
+                                onChange={(e) => handleUpdateFunctionalAssignment(evt, 'leadCoxswain', e.target.value)}
+                                className="w-full bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs disabled:opacity-50"
+                              />
+                              <datalist id={`cox-list-${evt.id}`}>
+                                {coxPoolOptions.map((v) => (
+                                  <option key={v.id} value={v.name} />
+                                ))}
+                              </datalist>
+                            </div>
+                          </div>
+
+                          <div className="flex gap-2 pt-1">
+                            <button
+                              disabled={r.initialOpenTeam !== 'approved' || !can.stage2Coxswains}
+                              onClick={() => handleGateUpdate(evt, 'coxswains', 'approved')}
+                              className={`flex-1 py-1.5 rounded-lg font-bold border disabled:opacity-35 disabled:cursor-not-allowed ${
+                                r.coxswains === 'approved' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-emerald-400'
+                              }`}
+                            >
+                              {r.coxswains === 'approved' ? 'Accepted ✓' : 'Accept'}
+                            </button>
+                            <button
+                              disabled={r.initialOpenTeam !== 'approved' || !can.stage2Coxswains}
+                              onClick={() => handleGateUpdate(evt, 'coxswains', 'rejected')}
+                              className={`px-3 py-1.5 rounded-lg font-bold border disabled:opacity-35 disabled:cursor-not-allowed ${
+                                r.coxswains === 'rejected' ? 'bg-rose-500 text-white border-rose-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-rose-400'
+                              }`}
+                            >
+                              No
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="space-y-1">
-                          <p className="font-bold text-amber-400 flex items-center gap-1">
-                            <Utensils className="w-3.5 h-3.5" /> Facilities &amp; Member Access
-                          </p>
-                          <p className="text-slate-300 truncate" title={fd.eveningDining}>
-                            Dining: <strong>{fd.eveningDining || 'TBC'}</strong>
-                          </p>
-                          <p className="text-slate-400">
-                            Accomm: {fd.accommodationInterest || 'TBC'} • Waive Restrictions: {fd.waiveRestrictionsForRsc || 'TBC'}
-                          </p>
+                        {/* CARD 3: FACILITIES & GALLEY */}
+                        <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3 text-xs">
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                              <span className="font-extrabold text-amber-400 flex items-center gap-1.5 text-sm">
+                                <Utensils className="w-4 h-4" /> Facilities &amp; Galley
+                              </span>
+                              {!can.stage2Facilities && <Lock className="w-3.5 h-3.5 text-slate-500" title="Scoped to Facilities Lead (RSC-FAC)" />}
+                            </div>
+
+                            <div className="space-y-1 text-slate-300">
+                              <p className="truncate" title={fd.eveningDining}>Dining: <strong>{fd.eveningDining || 'TBC'}</strong></p>
+                              <p className="text-slate-400">Accomm: {fd.accommodationInterest || 'TBC'} • Waive Restrictions: {fd.waiveRestrictionsForRsc || 'TBC'}</p>
+                            </div>
+
+                            <div className="pt-1">
+                              <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                                Facilities / Galley / Campervan Plan:
+                              </label>
+                              <input
+                                disabled={!can.stage2Facilities}
+                                placeholder="e.g. Galley lunch + 15 campervan bays OK"
+                                value={fa.facilitiesPlanNote || ''}
+                                onChange={(e) => handleUpdateFunctionalAssignment(evt, 'facilitiesPlanNote', e.target.value)}
+                                className="w-full bg-[#0E1E36] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs disabled:opacity-50"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex gap-2 pt-1">
+                            <button
+                              disabled={r.initialOpenTeam !== 'approved' || !can.stage2Facilities}
+                              onClick={() => handleGateUpdate(evt, 'facilities', 'approved')}
+                              className={`flex-1 py-1.5 rounded-lg font-bold border disabled:opacity-35 disabled:cursor-not-allowed ${
+                                r.facilities === 'approved' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-emerald-400'
+                              }`}
+                            >
+                              {r.facilities === 'approved' ? 'Accepted ✓' : 'Accept'}
+                            </button>
+                            <button
+                              disabled={r.initialOpenTeam !== 'approved' || !can.stage2Facilities}
+                              onClick={() => handleGateUpdate(evt, 'facilities', 'rejected')}
+                              className={`px-3 py-1.5 rounded-lg font-bold border disabled:opacity-35 disabled:cursor-not-allowed ${
+                                r.facilities === 'rejected' ? 'bg-rose-500 text-white border-rose-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-rose-400'
+                              }`}
+                            >
+                              No
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    )}
+                    </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    {/* =============================================================== */}
+                    {/* STAGE 3 & STAGE 4 • OPEN TEAM SIGN-OFF + SAILING COMMITTEE RATIFICATION */}
+                    {/* =============================================================== */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                      {/* STAGE 3: OPEN TEAM FINAL SIGN-OFF */}
                       <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3">
-                        <div>
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-yellow-400">Stage 1 • Open Team</span>
-                          <p className="text-sm font-semibold text-white mt-0.5">Initial Qualification Check</p>
-                          <p className="text-xs text-slate-400 mt-1">Reserves provisional calendar dates &amp; boats.</p>
-                        </div>
-                        <div className="flex items-center gap-2 pt-1">
-                          <button
-                            disabled={!can.stage1OpenTeam}
-                            onClick={() => handleGateUpdate(evt, 'initialOpenTeam', 'approved')}
-                            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold border transition disabled:opacity-35 disabled:cursor-not-allowed ${
-                              r.initialOpenTeam === 'approved' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-emerald-400'
-                            }`}
-                          >
-                            Yes (Reserve)
-                          </button>
-                          <button
-                            disabled={!can.stage1OpenTeam}
-                            onClick={() => handleGateUpdate(evt, 'initialOpenTeam', 'rejected')}
-                            className={`py-1.5 px-2.5 rounded-lg text-xs font-bold border transition disabled:opacity-35 disabled:cursor-not-allowed ${
-                              r.initialOpenTeam === 'rejected' ? 'bg-rose-500 text-white border-rose-400' : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-rose-400'
-                            }`}
-                          >
-                            No
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="md:col-span-2 bg-[#091426] border border-slate-800 rounded-xl p-3.5 space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">Stage 2 • Parallel Functional Reviews</span>
-                          {functionalDone && (
-                            <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> All 3 Accepted
-                            </span>
-                          )}
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-400">Stage 3 • Open Team Sign-Off</span>
+                            <p className="text-sm font-bold text-white mt-0.5">Submit to Sailing Committee</p>
+                            <p className="text-xs text-slate-400 mt-0.5">Requires all 3 Stage 2 functional reviews accepted.</p>
+                          </div>
+                          <div className="text-right text-xs">
+                            <span className="text-slate-400 block">Proj. Surplus</span>
+                            <span className="font-extrabold text-emerald-400">£{pnl.netSurplus.toLocaleString()}</span>
+                            <span className="text-[11px] text-yellow-300 block">BE: {pnl.breakEvenBoats} boats</span>
+                          </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          {[
-                            { key: 'raceOrganisation', label: 'Race Organisation', icon: Flag, allowed: can.stage2RaceOrg },
-                            { key: 'facilities', label: 'Facilities', icon: Building2, allowed: can.stage2Facilities },
-                            { key: 'coxswains', label: 'Coxswains', icon: LifeBuoy, allowed: can.stage2Coxswains },
-                          ].map((fn) => {
-                            const FnIcon = fn.icon;
-                            const val = r[fn.key] || 'pending';
-                            const isEnabled = r.initialOpenTeam === 'approved' && fn.allowed;
-                            return (
-                              <div key={fn.key} className="p-2.5 rounded-lg bg-[#0E1E36] border border-slate-800/90 flex flex-col justify-between gap-2">
-                                <div className="flex items-center justify-between gap-1 text-xs font-semibold text-slate-200">
-                                  <span className="flex items-center gap-1.5">
-                                    <FnIcon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                                    <span>{fn.label}</span>
-                                  </span>
-                                  {!fn.allowed && <Lock className="w-3 h-3 text-slate-500 shrink-0" />}
-                                </div>
-                                <div className="flex gap-1.5">
-                                  <button
-                                    disabled={!isEnabled}
-                                    onClick={() => handleGateUpdate(evt, fn.key, 'approved')}
-                                    className={`flex-1 py-1 rounded text-[11px] font-bold border disabled:opacity-35 disabled:cursor-not-allowed ${
-                                      val === 'approved' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-emerald-400'
-                                    }`}
-                                  >
-                                    Accept
-                                  </button>
-                                  <button
-                                    disabled={!isEnabled}
-                                    onClick={() => handleGateUpdate(evt, fn.key, 'rejected')}
-                                    className={`px-2 py-1 rounded text-[11px] font-bold border disabled:opacity-35 disabled:cursor-not-allowed ${
-                                      val === 'rejected' ? 'bg-rose-500 text-white border-rose-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-rose-400'
-                                    }`}
-                                  >
-                                    No
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div className="bg-[#091426] border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between space-y-3">
-                        <div>
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-400">Stage 3 • Open Team Sign-Off</span>
-                          <p className="text-sm font-semibold text-white mt-0.5">Submit to Sailing Committee</p>
-                          <p className="text-xs text-slate-400 mt-1">Requires all 3 functional sign-offs.</p>
-                        </div>
-
-                        {r.sailingCommittee === 'approved' ? (
-                          <div className="py-1.5 px-2.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold text-center">
-                            Ratified by Sailing Committee
+                        {r.sailingCommittee === 'approved' || evt.status === 'Sailing Committee Review' ? (
+                          <div className="py-2 px-3 rounded-lg bg-indigo-500/15 border border-indigo-500/40 text-indigo-200 text-xs font-bold text-center">
+                            {r.sailingCommittee === 'approved' ? 'Submitted & Ratified ✓' : 'Queued for Stage 4 Committee Ratification →'}
                           </div>
                         ) : (
                           <button
                             disabled={!functionalDone || !can.stage3OpenTeamFinal}
                             onClick={() => handleGateUpdate(evt, 'openTeamFinal', 'approved')}
-                            className="w-full py-1.5 px-2.5 rounded-lg text-xs font-bold bg-yellow-400 text-slate-950 hover:bg-yellow-300 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition"
+                            className="w-full py-2 px-3 rounded-lg text-xs font-extrabold bg-yellow-400 text-slate-950 hover:bg-yellow-300 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition"
                           >
-                            {evt.status === 'Sailing Committee Review' ? 'Queued for Committee →' : 'Approve & Send to Committee'}
+                            Approve &amp; Queue for Sailing Committee
                           </button>
                         )}
                       </div>
+
+                      {/* STAGE 4: SAILING COMMITTEE FINAL RATIFICATION (INLINE) */}
+                      <div className={`rounded-xl p-3.5 flex flex-col justify-between space-y-3 border ${
+                        isConfirmed
+                          ? 'bg-emerald-950/30 border-emerald-500/40'
+                          : evt.status === 'Sailing Committee Review' || evt.status === 'Open Team Approved'
+                          ? 'bg-[#10233F] border-yellow-400/50'
+                          : 'bg-[#091426] border-slate-800'
+                      }`}>
+                        <div>
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-yellow-400 flex items-center gap-1">
+                            <Award className="w-3.5 h-3.5" /> Stage 4 • Full Sailing Committee Ratification
+                          </span>
+                          <p className="text-sm font-bold text-white mt-0.5">
+                            {isConfirmed ? 'Calendar Dates & Fleet Confirmed' : 'Final Calendar & Resource Lock'}
+                          </p>
+                          <p className="text-xs text-slate-400 mt-0.5">
+                            {isConfirmed
+                              ? 'Ready for Kirsty to export to SCM and hand over to Weekend Race & Safety Control.'
+                              : 'Converts provisional holds into confirmed dates & locked boat allocations.'}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            disabled={!functionalDone || !can.stage4SailingCommittee}
+                            onClick={() => handleGateUpdate(evt, 'sailingCommittee', 'approved')}
+                            className={`flex-1 py-2 px-3 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1.5 disabled:opacity-35 disabled:cursor-not-allowed ${
+                              isConfirmed ? 'bg-emerald-500 text-slate-950' : 'bg-yellow-400 hover:bg-yellow-300 text-slate-950 shadow'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            {isConfirmed ? 'Confirmed in Calendar ✓' : 'Ratify & Confirm Dates'}
+                          </button>
+                          {!isConfirmed && (
+                            <button
+                              disabled={!functionalDone || !can.stage4SailingCommittee}
+                              onClick={() => handleGateUpdate(evt, 'sailingCommittee', 'rejected')}
+                              className="py-2 px-3 rounded-lg text-xs font-bold bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 transition disabled:opacity-35 disabled:cursor-not-allowed"
+                            >
+                              Decline
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
 
+                    {/* NOTES & UK GDPR PURGE FOOTER */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
                       {evt.notes ? (
                         <p className="text-xs text-slate-300 bg-slate-900/80 px-3 py-2 rounded-lg border border-slate-800 flex-1">
@@ -1533,287 +1945,113 @@ export default function App() {
           </div>
         )}
 
-        {/* SAILING COMMITTEE BOARD */}
-        {activeTab === 'committee' && (
-          <div className="space-y-6">
-            <div className="bg-gradient-to-r from-[#0E1E36] to-[#13294B] border border-yellow-400/30 rounded-2xl p-5 shadow-lg">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">Full Sailing Committee Decision Board</span>
-                  <h2 className="text-xl font-bold text-white mt-0.5">Events Presented to Full Sailing Committee</h2>
-                  <p className="text-sm text-slate-300 mt-1">
-                    Ratification converts provisional calendar holds into <strong className="text-emerald-300">Confirmed Dates &amp; Fleet Holds</strong>.
-                  </p>
-                </div>
-                <button
-                  onClick={handleExportConfirmedToScmCsv}
-                  disabled={confirmedEventsCount === 0}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-extrabold text-xs shadow shrink-0"
-                >
-                  <Download className="w-4 h-4" />
-                  Export Ratified Events to SCM CSV ({confirmedEventsCount})
-                </button>
-              </div>
-            </div>
-
-            {committeeQueue.length === 0 ? (
-              <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-8 text-center space-y-2">
-                <p className="text-base font-semibold text-white">No events currently awaiting Sailing Committee ratification.</p>
-                <p className="text-sm text-slate-400">Events appear here once approved in the Event Pipeline.</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {committeeQueue.map((evt) => {
-                  const pnl = calcPnL(evt);
-                  const isConfirmed = evt.status === 'Confirmed';
-
-                  return (
-                    <div key={evt.id} className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col justify-between space-y-4">
-                      <div className="space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <h3 className="text-lg font-bold text-white">{evt.title}</h3>
-                            <p className="text-xs text-slate-400">
-                              {evt.proposedDates} • {evt.expectedBoats} Boats • RSC Sponsor: <span className="text-slate-200">{evt.memberCoordinator}</span>
-                            </p>
-                          </div>
-                          <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${STATUS_BADGES[evt.status]}`}>{evt.status}</span>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2 text-center">
-                          <div className="p-2 rounded-lg bg-[#091426] border border-slate-800">
-                            <p className="text-[11px] text-slate-400">Race Org</p>
-                            <p className="text-xs font-bold text-emerald-400 mt-0.5">Accepted ✓</p>
-                          </div>
-                          <div className="p-2 rounded-lg bg-[#091426] border border-slate-800">
-                            <p className="text-[11px] text-slate-400">Facilities</p>
-                            <p className="text-xs font-bold text-emerald-400 mt-0.5">Accepted ✓</p>
-                          </div>
-                          <div className="p-2 rounded-lg bg-[#091426] border border-slate-800">
-                            <p className="text-[11px] text-slate-400">Coxswains</p>
-                            <p className="text-xs font-bold text-emerald-400 mt-0.5">Accepted ✓</p>
-                          </div>
-                        </div>
-
-                        <div className="p-3 rounded-xl bg-[#091426] border border-slate-800 flex items-center justify-between text-xs">
-                          <div>
-                            <span className="text-slate-400 block">Projected Club Surplus</span>
-                            <span className="text-base font-extrabold text-emerald-400">£{pnl.netSurplus.toLocaleString()}</span>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-slate-400 block">Break-Even Threshold</span>
-                            <span className="text-sm font-bold text-yellow-300">{pnl.breakEvenBoats} boats</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="pt-2 border-t border-slate-800 flex items-center gap-3">
-                        <button
-                          disabled={!can.stage4SailingCommittee}
-                          onClick={() => handleGateUpdate(evt, 'sailingCommittee', 'approved')}
-                          className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed ${
-                            isConfirmed ? 'bg-emerald-500 text-slate-950' : 'bg-yellow-400 hover:bg-yellow-300 text-slate-950 shadow'
-                          }`}
-                        >
-                          <CheckCircle2 className="w-4 h-4" />
-                          {isConfirmed ? 'Dates Confirmed in Calendar' : 'Ratify & Confirm Calendar Dates'}
-                        </button>
-                        {!isConfirmed && (
-                          <button
-                            disabled={!can.stage4SailingCommittee}
-                            onClick={() => handleGateUpdate(evt, 'sailingCommittee', 'rejected')}
-                            className="py-2.5 px-3 rounded-xl text-xs font-bold bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            Decline
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* FLEET & WATER PLANNER */}
+        {/* =================================================================== */}
+        {/* FLEET & WATER PLANNER (3-STEP LIFECYCLE + MATRIX + CALENDAR VIEW)   */}
+        {/* =================================================================== */}
         {activeTab === 'resources' && (
           <div className="space-y-6">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-white">Fleet &amp; Water Planner</h2>
                 <p className="text-sm text-slate-400">
-                  Live allocation of club boats, RIBs, Race Box &amp; facilities across Confirmed events and Pending bids.
+                  Set up club assets, maintain readiness, and view allocations across Matrix or Calendar views.
                 </p>
               </div>
 
-              <div className="flex items-center gap-1.5 bg-[#0E1E36] p-1 rounded-xl border border-slate-800 text-xs">
-                {[
-                  { id: 'all', label: 'All Events' },
-                  { id: 'active', label: 'Confirmed + Pending' },
-                  { id: 'confirmed', label: 'Confirmed Only' },
-                ].map((opt) => (
+              <div className="flex flex-wrap items-center gap-2">
+                {/* MATRIX vs CALENDAR VIEW TOGGLE */}
+                <div className="flex items-center gap-1 bg-[#0E1E36] p-1 rounded-xl border border-yellow-400/40 text-xs">
                   <button
-                    key={opt.id}
-                    onClick={() => setMatrixFilter(opt.id)}
-                    className={`px-3 py-1.5 rounded-lg font-bold transition ${
-                      matrixFilter === opt.id ? 'bg-yellow-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                    onClick={() => setPlannerViewMode('matrix')}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-extrabold transition ${
+                      plannerViewMode === 'matrix' ? 'bg-yellow-400 text-slate-950' : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    {opt.label}
+                    <TableIcon className="w-3.5 h-3.5" /> Matrix View
                   </button>
-                ))}
+                  <button
+                    onClick={() => setPlannerViewMode('calendar')}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-extrabold transition ${
+                      plannerViewMode === 'calendar' ? 'bg-yellow-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" /> Calendar View
+                  </button>
+                </div>
+
+                {/* EVENT FILTER */}
+                <div className="flex items-center gap-1 bg-[#0E1E36] p-1 rounded-xl border border-slate-800 text-xs">
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'active', label: 'Confirmed + Prov' },
+                    { id: 'confirmed', label: 'Confirmed' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      onClick={() => setMatrixFilter(opt.id)}
+                      className={`px-2.5 py-1.5 rounded-lg font-bold transition ${
+                        matrixFilter === opt.id ? 'bg-slate-700 text-yellow-300' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 text-xs bg-[#0E1E36] border border-slate-800 rounded-xl px-4 py-2.5">
-              <span className="font-bold text-slate-300">Planner Key:</span>
-              <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
-                <span className="w-3 h-3 rounded bg-emerald-500 inline-block" /> Confirmed Allocation
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-amber-300 font-semibold">
-                <span className="w-3 h-3 rounded border border-dashed border-amber-400 bg-amber-500/20 inline-block" /> Provisional Hold
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-rose-300 font-semibold">
-                <span className="w-3 h-3 rounded bg-rose-500/40 border border-rose-500 inline-block" /> Restricted / Out of Service
-              </span>
-              {can.manageResources && <span className="text-slate-400">• Tap any cell to toggle asset allocation</span>}
-            </div>
+            {/* 3-STEP FLEET LIFECYCLE GUIDED STRIP (1. SET UP -> 2. MAINTAIN -> 3. SEE & ALLOCATE) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={() => setShowAddAssetBar(!showAddAssetBar)}
+                className="bg-[#0E1E36] hover:bg-[#132746] border border-slate-800 hover:border-yellow-400/50 rounded-xl p-3.5 text-left flex items-center justify-between gap-3 transition"
+              >
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-yellow-400 block">
+                    Step 1 • Set Up Fleet &amp; Spaces
+                  </span>
+                  <span className="text-xs font-bold text-white mt-0.5 block">
+                    {resources.length} Club Assets Registered {can.manageResources ? '(+ Add Asset)' : ''}
+                  </span>
+                </div>
+                <Plus className="w-4 h-4 text-yellow-400 shrink-0" />
+              </button>
 
-            <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl shadow-lg overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-[#091426] border-b border-slate-800 text-slate-300">
-                      <th className="py-3.5 px-4 font-extrabold uppercase tracking-wider min-w-[230px]">Club Asset &amp; Readiness</th>
-                      {matrixEvents.map((ev) => (
-                        <th key={ev.id} className="py-3.5 px-3 text-center border-l border-slate-800/80 min-w-[165px]">
-                          <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border mb-1 ${STATUS_BADGES[ev.status] || STATUS_BADGES['Initial Review']}`}>
-                            {ev.status === 'Confirmed' ? 'CONFIRMED' : 'PROVISIONAL'}
-                          </span>
-                          <div className="font-extrabold text-white text-xs leading-snug">{ev.title}</div>
-                          <div className="text-[11px] text-yellow-400 font-semibold mt-0.5">
-                            {ev.proposedDates} ({ev.sessionSlot || 'All Day'})
-                          </div>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/80">
-                    {resources.map((res) => (
-                      <tr key={res.id} className="hover:bg-slate-800/30">
-                        <td className="py-3 px-4">
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <span className="text-[10px] font-bold uppercase text-slate-400 block">{res.category}</span>
-                              <span className="font-bold text-slate-100 text-xs">{res.name}</span>
-                            </div>
-                            {can.manageResources && (
-                              <button onClick={() => handleDeleteResource(res.id)} className="text-slate-600 hover:text-rose-400 p-0.5">
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-1 mt-1.5">
-                            {[
-                              { id: 'ready', label: 'Green', active: 'bg-emerald-500 text-slate-950' },
-                              { id: 'restricted', label: 'Amber', active: 'bg-amber-400 text-slate-950' },
-                              { id: 'out-of-service', label: 'Red', active: 'bg-rose-500 text-white' },
-                            ].map((st) => (
-                              <button
-                                key={st.id}
-                                disabled={!can.manageResources}
-                                onClick={() => handleSetResourceStatus(res.id, st.id)}
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold border transition disabled:cursor-not-allowed ${
-                                  res.status === st.id ? `${st.active} border-transparent` : 'bg-[#091426] text-slate-400 border-slate-800 hover:text-white'
-                                }`}
-                              >
-                                {st.label}
-                              </button>
-                            ))}
-                          </div>
-
-                          {editingNoteId === res.id && can.manageResources ? (
-                            <div className="flex gap-1 mt-1.5">
-                              <input value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} className="flex-1 bg-[#091426] border border-slate-700 rounded px-2 py-1 text-[11px] text-white" />
-                              <button onClick={() => handleSaveResourceNote(res.id)} className="px-2 py-1 rounded bg-emerald-500 text-slate-950 font-bold text-[10px]">
-                                Save
-                              </button>
-                            </div>
-                          ) : (
-                            <p
-                              onClick={() => {
-                                if (!can.manageResources) return;
-                                setEditingNoteId(res.id);
-                                setNoteDraft(res.note || '');
-                              }}
-                              className="text-[11px] text-slate-400 mt-1 cursor-pointer hover:text-slate-200 flex items-center gap-1"
-                            >
-                              <Wrench className="w-3 h-3 text-slate-500 shrink-0" />
-                              <span className="truncate max-w-[200px]">{res.note}</span>
-                            </p>
-                          )}
-                        </td>
-
-                        {matrixEvents.map((ev) => {
-                          const isAllocated = (ev.allocatedResourceIds || []).includes(res.id);
-                          const isConfirmed = ev.status === 'Confirmed';
-
-                          return (
-                            <td
-                              key={ev.id}
-                              onClick={() => handleToggleAllocation(ev, res.id)}
-                              className={`py-3 px-3 text-center border-l border-slate-800/80 select-none ${can.manageResources ? 'cursor-pointer' : 'cursor-default'}`}
-                            >
-                              {isAllocated ? (
-                                <div
-                                  className={`py-2 px-2.5 rounded-xl font-bold text-[11px] transition ${
-                                    res.status === 'out-of-service'
-                                      ? 'bg-rose-500/25 text-rose-200 border border-rose-500'
-                                      : isConfirmed
-                                      ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                                      : 'bg-amber-500/20 text-amber-200 border border-dashed border-amber-400'
-                                  }`}
-                                >
-                                  {res.status === 'out-of-service' ? '⚠ OOS Clash' : isConfirmed ? '✓ Confirmed' : 'Provisional Hold'}
-                                </div>
-                              ) : (
-                                <div className="py-2 px-2.5 rounded-xl border border-slate-800/70 text-slate-600 hover:border-slate-600 hover:text-slate-300 text-[11px]">
-                                  {can.manageResources ? 'Free (+ Assign)' : 'Free'}
-                                </div>
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-
-                    <tr className="bg-[#091426] font-extrabold text-xs">
-                      <td className="py-3 px-4 text-yellow-400 uppercase">Total Fleet &amp; Facility Load</td>
-                      {matrixEvents.map((ev) => {
-                        const count = (ev.allocatedResourceIds || []).length;
-                        const pct = resources.length === 0 ? 0 : Math.round((count / resources.length) * 100);
-                        return (
-                          <td key={ev.id} className="py-3 px-3 text-center border-l border-slate-800/80">
-                            <span
-                              className={`px-2.5 py-1 rounded-full ${
-                                pct >= 75 ? 'bg-rose-500/20 text-rose-300' : pct >= 50 ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'
-                              }`}
-                            >
-                              {count}/{resources.length} Assets ({pct}%)
-                            </span>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  </tbody>
-                </table>
+              <div className="bg-[#0E1E36] border border-slate-800 rounded-xl p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 block">
+                    Step 2 • Maintain Live Readiness
+                  </span>
+                  <span className="text-xs font-bold text-white mt-0.5 block">
+                    {readyResourcesCount} Green • {unavailableResourcesCount} Amber/Red
+                  </span>
+                </div>
+                <Wrench className="w-4 h-4 text-emerald-400 shrink-0" />
               </div>
+
+              <button
+                type="button"
+                onClick={() => setPlannerViewMode(plannerViewMode === 'matrix' ? 'calendar' : 'matrix')}
+                className="bg-[#0E1E36] hover:bg-[#132746] border border-slate-800 hover:border-sky-400/50 rounded-xl p-3.5 text-left flex items-center justify-between gap-3 transition"
+              >
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-400 block">
+                    Step 3 • See &amp; Allocate
+                  </span>
+                  <span className="text-xs font-bold text-white mt-0.5 block">
+                    {Object.keys(clashMap).length > 0
+                      ? `⚠ ${Math.ceil(Object.keys(clashMap).length / 2)} Overlap Clashes Flagged`
+                      : 'No Boat Overlaps Detected'}
+                  </span>
+                </div>
+                <Calendar className="w-4 h-4 text-sky-400 shrink-0" />
+              </button>
             </div>
 
-            {can.manageResources && (
-              <form onSubmit={handleAddResource} className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row gap-2 items-center text-xs">
+            {/* OPTIONAL ADD ASSET BAR (TOGGLED FROM STEP 1 OR SHOWN BELOW) */}
+            {showAddAssetBar && can.manageResources && (
+              <form onSubmit={handleAddResource} className="bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-4 flex flex-col sm:flex-row gap-2 items-center text-xs shadow-lg">
                 <span className="font-bold text-yellow-400 whitespace-nowrap">+ Add Club Asset / Space:</span>
                 <input required placeholder="e.g. Safety RIB 5, Training Room" value={newResName} onChange={(e) => setNewResName(e.target.value)} className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
                 <select value={newResCategory} onChange={(e) => setNewResCategory(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white">
@@ -1823,14 +2061,356 @@ export default function App() {
                 </select>
                 <input placeholder="Lead Role" value={newResOwner} onChange={(e) => setNewResOwner(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
                 <button type="submit" className="w-full sm:w-auto px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold">
-                  Add Resource
+                  Save Asset
                 </button>
               </form>
+            )}
+
+            {/* =============================================================== */}
+            {/* VIEW A: CALENDAR VIEW (NEW IN v1.8.0)                           */}
+            {/* =============================================================== */}
+            {plannerViewMode === 'calendar' && (
+              <div className="space-y-4">
+                <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <button onClick={() => shiftCalendarMonth(-1)} className="p-2 rounded-lg bg-[#091426] border border-slate-700 text-slate-200 hover:border-yellow-400">
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <h3 className="text-base font-extrabold text-white min-w-[170px] text-center">
+                      {calendarMonthLabel}
+                    </h3>
+                    <button onClick={() => shiftCalendarMonth(1)} className="p-2 rounded-lg bg-[#091426] border border-slate-700 text-slate-200 hover:border-yellow-400">
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Quick Jump to Event Months */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-slate-400 font-semibold mr-1">Jump to:</span>
+                    {[
+                      { ym: '2027-04', label: 'Apr 27' },
+                      { ym: '2027-05', label: 'May 27' },
+                      { ym: '2027-06', label: 'Jun 27' },
+                      { ym: '2027-08', label: 'Aug 27' },
+                    ].map((m) => (
+                      <button
+                        key={m.ym}
+                        onClick={() => { setCalendarMonth(m.ym); setSelectedCalendarDate(null); }}
+                        className={`px-2.5 py-1 rounded-lg font-bold border ${
+                          calendarMonth === m.ym ? 'bg-yellow-400 text-slate-950 border-yellow-300' : 'bg-[#091426] text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* MONTH GRID */}
+                <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 shadow-lg overflow-x-auto">
+                  <div className="min-w-[680px]">
+                    <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-extrabold uppercase text-slate-400 pb-2">
+                      <div>Mon</div>
+                      <div>Tue</div>
+                      <div>Wed</div>
+                      <div>Thu</div>
+                      <div>Fri</div>
+                      <div className="text-yellow-400">Sat</div>
+                      <div className="text-yellow-400">Sun</div>
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-1.5">
+                      {calendarDays.map((cell, idx) => {
+                        if (!cell) {
+                          return <div key={`empty-${idx}`} className="min-h-[96px] rounded-xl bg-[#091426]/40 border border-slate-800/40" />;
+                        }
+
+                        const uniqueAssetIds = new Set();
+                        cell.dayEvents.forEach((ev) => (ev.allocatedResourceIds || []).forEach((id) => uniqueAssetIds.add(id)));
+                        const bookedCount = uniqueAssetIds.size;
+                        const hasClash = cell.dayEvents.some((ev) => (clashMap[ev.id] || []).length > 0);
+                        const isSelected = selectedCalendarDate === cell.iso;
+
+                        return (
+                          <button
+                            type="button"
+                            key={cell.iso}
+                            onClick={() => setSelectedCalendarDate(cell.iso)}
+                            className={`min-h-[96px] rounded-xl p-2 text-left border flex flex-col justify-between transition ${
+                              isSelected
+                                ? 'bg-[#13294B] border-yellow-400 ring-1 ring-yellow-400'
+                                : cell.dayEvents.length > 0
+                                ? 'bg-[#091426] border-slate-700 hover:border-yellow-400/60'
+                                : 'bg-[#091426]/70 border-slate-800/80 hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between w-full">
+                              <span className="text-xs font-extrabold text-slate-200">{cell.day}</span>
+                              {bookedCount > 0 && (
+                                <span className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded ${
+                                  hasClash ? 'bg-rose-500/25 text-rose-300' : 'bg-sky-500/20 text-sky-300'
+                                }`}>
+                                  {bookedCount}/{resources.length}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="space-y-1 w-full mt-1">
+                              {cell.dayEvents.slice(0, 2).map((ev) => (
+                                <div
+                                  key={ev.id}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold truncate ${
+                                    ev.status === 'Confirmed'
+                                      ? 'bg-emerald-500 text-slate-950'
+                                      : 'bg-amber-500/25 text-amber-200 border border-dashed border-amber-400/60'
+                                  }`}
+                                  title={ev.title}
+                                >
+                                  {ev.title}
+                                </div>
+                              ))}
+                              {cell.dayEvents.length > 2 && (
+                                <span className="text-[10px] text-yellow-400 font-bold block">
+                                  +{cell.dayEvents.length - 2} more
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* SELECTED DAY BREAKDOWN DRAWER */}
+                {selectedCalendarDate && (() => {
+                  const dayCell = calendarDays.find((c) => c && c.iso === selectedCalendarDate);
+                  const dayEvents = dayCell?.dayEvents || [];
+                  const bookedIds = new Set();
+                  dayEvents.forEach((ev) => (ev.allocatedResourceIds || []).forEach((id) => bookedIds.add(id)));
+                  const freeAssets = resources.filter((r) => !bookedIds.has(r.id));
+
+                  return (
+                    <div className="bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-5 shadow-xl space-y-4">
+                      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                        <div>
+                          <span className="text-xs font-bold uppercase text-yellow-400">Daily Fleet &amp; Water Breakdown</span>
+                          <h3 className="text-base font-extrabold text-white">
+                            {formatDisplayDateRange(selectedCalendarDate, selectedCalendarDate)}
+                          </h3>
+                        </div>
+                        <button onClick={() => setSelectedCalendarDate(null)} className="text-slate-400 hover:text-white">
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                        <div className="space-y-2">
+                          <p className="font-extrabold text-sky-400 uppercase">Scheduled Events ({dayEvents.length})</p>
+                          {dayEvents.length === 0 ? (
+                            <p className="text-slate-400 italic">No open events or synced fixtures on this date.</p>
+                          ) : (
+                            dayEvents.map((ev) => (
+                              <div key={ev.id} className="p-3 rounded-xl bg-[#091426] border border-slate-800 space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-white">{ev.title}</span>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${STATUS_BADGES[ev.status]}`}>
+                                    {ev.status}
+                                  </span>
+                                </div>
+                                <p className="text-slate-400">
+                                  Boats Held:{' '}
+                                  <strong className="text-slate-200">
+                                    {resources.filter((r) => (ev.allocatedResourceIds || []).includes(r.id)).map((r) => r.name).join(', ') || 'None'}
+                                  </strong>
+                                </p>
+                              </div>
+                            ))
+                          )}
+                        </div>
+
+                        <div className="space-y-2">
+                          <p className="font-extrabold text-emerald-400 uppercase">Still Free on This Date ({freeAssets.length}/{resources.length})</p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {freeAssets.map((r) => (
+                              <span
+                                key={r.id}
+                                className={`px-2.5 py-1 rounded-full font-semibold border ${
+                                  r.status === 'ready'
+                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                    : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                }`}
+                              >
+                                {r.name} {r.status !== 'ready' ? `(${r.status.toUpperCase()})` : ''}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            {/* =============================================================== */}
+            {/* VIEW B: INTERACTIVE RESOURCE MATRIX                             */}
+            {/* =============================================================== */}
+            {plannerViewMode === 'matrix' && (
+              <>
+                <div className="flex flex-wrap items-center gap-4 text-xs bg-[#0E1E36] border border-slate-800 rounded-xl px-4 py-2.5">
+                  <span className="font-bold text-slate-300">Matrix Key:</span>
+                  <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                    <span className="w-3 h-3 rounded bg-emerald-500 inline-block" /> Confirmed Allocation
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-amber-300 font-semibold">
+                    <span className="w-3 h-3 rounded border border-dashed border-amber-400 bg-amber-500/20 inline-block" /> Provisional Hold
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-rose-300 font-semibold">
+                    <span className="w-3 h-3 rounded bg-rose-500/40 border border-rose-500 inline-block" /> Restricted / Out of Service
+                  </span>
+                  {can.manageResources && <span className="text-slate-400">• Tap any cell to toggle asset allocation</span>}
+                </div>
+
+                <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl shadow-lg overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[#091426] border-b border-slate-800 text-slate-300">
+                          <th className="py-3.5 px-4 font-extrabold uppercase tracking-wider min-w-[230px]">Club Asset &amp; Readiness</th>
+                          {matrixEvents.map((ev) => (
+                            <th key={ev.id} className="py-3.5 px-3 text-center border-l border-slate-800/80 min-w-[165px]">
+                              <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border mb-1 ${STATUS_BADGES[ev.status] || STATUS_BADGES['Initial Review']}`}>
+                                {ev.status === 'Confirmed' ? 'CONFIRMED' : 'PROVISIONAL'}
+                              </span>
+                              <div className="font-extrabold text-white text-xs leading-snug">{ev.title}</div>
+                              <div className="text-[11px] text-yellow-400 font-semibold mt-0.5">
+                                {ev.proposedDates} ({ev.sessionSlot || 'All Day'})
+                              </div>
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/80">
+                        {resources.map((res) => (
+                          <tr key={res.id} className="hover:bg-slate-800/30">
+                            <td className="py-3 px-4">
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <span className="text-[10px] font-bold uppercase text-slate-400 block">{res.category}</span>
+                                  <span className="font-bold text-slate-100 text-xs">{res.name}</span>
+                                </div>
+                                {can.manageResources && (
+                                  <button onClick={() => handleDeleteResource(res.id)} className="text-slate-600 hover:text-rose-400 p-0.5">
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1 mt-1.5">
+                                {[
+                                  { id: 'ready', label: 'Green', active: 'bg-emerald-500 text-slate-950' },
+                                  { id: 'restricted', label: 'Amber', active: 'bg-amber-400 text-slate-950' },
+                                  { id: 'out-of-service', label: 'Red', active: 'bg-rose-500 text-white' },
+                                ].map((st) => (
+                                  <button
+                                    key={st.id}
+                                    disabled={!can.manageResources}
+                                    onClick={() => handleSetResourceStatus(res.id, st.id)}
+                                    className={`px-2 py-0.5 rounded text-[10px] font-bold border transition disabled:cursor-not-allowed ${
+                                      res.status === st.id ? `${st.active} border-transparent` : 'bg-[#091426] text-slate-400 border-slate-800 hover:text-white'
+                                    }`}
+                                  >
+                                    {st.label}
+                                  </button>
+                                ))}
+                              </div>
+
+                              {editingNoteId === res.id && can.manageResources ? (
+                                <div className="flex gap-1 mt-1.5">
+                                  <input value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} className="flex-1 bg-[#091426] border border-slate-700 rounded px-2 py-1 text-[11px] text-white" />
+                                  <button onClick={() => handleSaveResourceNote(res.id)} className="px-2 py-1 rounded bg-emerald-500 text-slate-950 font-bold text-[10px]">
+                                    Save
+                                  </button>
+                                </div>
+                              ) : (
+                                <p
+                                  onClick={() => {
+                                    if (!can.manageResources) return;
+                                    setEditingNoteId(res.id);
+                                    setNoteDraft(res.note || '');
+                                  }}
+                                  className="text-[11px] text-slate-400 mt-1 cursor-pointer hover:text-slate-200 flex items-center gap-1"
+                                >
+                                  <Wrench className="w-3 h-3 text-slate-500 shrink-0" />
+                                  <span className="truncate max-w-[200px]">{res.note}</span>
+                                </p>
+                              )}
+                            </td>
+
+                            {matrixEvents.map((ev) => {
+                              const isAllocated = (ev.allocatedResourceIds || []).includes(res.id);
+                              const isConfirmed = ev.status === 'Confirmed';
+
+                              return (
+                                <td
+                                  key={ev.id}
+                                  onClick={() => handleToggleAllocation(ev, res.id)}
+                                  className={`py-3 px-3 text-center border-l border-slate-800/80 select-none ${can.manageResources ? 'cursor-pointer' : 'cursor-default'}`}
+                                >
+                                  {isAllocated ? (
+                                    <div
+                                      className={`py-2 px-2.5 rounded-xl font-bold text-[11px] transition ${
+                                        res.status === 'out-of-service'
+                                          ? 'bg-rose-500/25 text-rose-200 border border-rose-500'
+                                          : isConfirmed
+                                          ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                                          : 'bg-amber-500/20 text-amber-200 border border-dashed border-amber-400'
+                                      }`}
+                                    >
+                                      {res.status === 'out-of-service' ? '⚠ OOS Clash' : isConfirmed ? '✓ Confirmed' : 'Provisional Hold'}
+                                    </div>
+                                  ) : (
+                                    <div className="py-2 px-2.5 rounded-xl border border-slate-800/70 text-slate-600 hover:border-slate-600 hover:text-slate-300 text-[11px]">
+                                      {can.manageResources ? 'Free (+ Assign)' : 'Free'}
+                                    </div>
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+
+                        <tr className="bg-[#091426] font-extrabold text-xs">
+                          <td className="py-3 px-4 text-yellow-400 uppercase">Total Fleet &amp; Facility Load</td>
+                          {matrixEvents.map((ev) => {
+                            const count = (ev.allocatedResourceIds || []).length;
+                            const pct = resources.length === 0 ? 0 : Math.round((count / resources.length) * 100);
+                            return (
+                              <td key={ev.id} className="py-3 px-3 text-center border-l border-slate-800/80">
+                                <span
+                                  className={`px-2.5 py-1 rounded-full ${
+                                    pct >= 75 ? 'bg-rose-500/20 text-rose-300' : pct >= 50 ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'
+                                  }`}
+                                >
+                                  {count}/{resources.length} Assets ({pct}%)
+                                </span>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
             )}
           </div>
         )}
 
-        {/* EVENT P&L SIMULATOR */}
+        {/* =================================================================== */}
+        {/* EVENT P&L SIMULATOR                                                 */}
+        {/* =================================================================== */}
         {activeTab === 'finance' && selectedEvent && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1907,7 +2487,9 @@ export default function App() {
           </div>
         )}
 
-        {/* NEW EVENT BID FORM */}
+        {/* =================================================================== */}
+        {/* NEW EVENT BID FORM (WITH STRUCTURED START/END DATE PICKERS)         */}
+        {/* =================================================================== */}
         {activeTab === 'request' && (
           <div className="max-w-3xl mx-auto bg-[#0E1E36] border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
             <div className="border-b border-slate-800 pb-4">
@@ -1948,13 +2530,17 @@ export default function App() {
                 <div className="space-y-3 pt-2 border-t border-slate-800">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-400">2. Event Dates, Fleet Size &amp; Rutland Member Support</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
+                    <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Event Name *</label>
                       <input required placeholder="e.g. UK National Championships 2027" value={requestForm.title} onChange={(e) => setRequestForm({ ...requestForm, title: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">Preferred Dates *</label>
-                      <input required placeholder="e.g. 12–13 June 2027" value={requestForm.proposedDates} onChange={(e) => setRequestForm({ ...requestForm, proposedDates: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">Start Date (Plots on Calendar) *</label>
+                      <input type="date" required value={requestForm.startDate} onChange={(e) => setRequestForm({ ...requestForm, startDate: e.target.value, endDate: requestForm.endDate || e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">End Date *</label>
+                      <input type="date" required value={requestForm.endDate} onChange={(e) => setRequestForm({ ...requestForm, endDate: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white" />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Session Window</label>
@@ -2021,7 +2607,9 @@ export default function App() {
           </div>
         )}
 
-        {/* OFFICE & ADMIN HUB */}
+        {/* =================================================================== */}
+        {/* OFFICE & ADMIN HUB (SCM SYNC + ROSTER POOL + ROLE PIN MANAGER)      */}
+        {/* =================================================================== */}
         {activeTab === 'admin' && (
           <div className="space-y-6">
             <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
